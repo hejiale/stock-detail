@@ -39,6 +39,9 @@ export const AGENT_QUICK_PROMPTS = {
 /** 兼容旧引用 */
 export const QUICK_PROMPTS = AGENT_QUICK_PROMPTS.general;
 
+/** 用户问题涉及本地自选 / 持仓时，自动附带自选数据 */
+export const WATCHLIST_INTENT_RE = /自选|持仓|仓位|我的.{0,8}(股票|基金|组合)/;
+
 /** 当前时间，形如 09:32 */
 export function nowClock() {
   return new Date().toLocaleTimeString("zh-CN", {

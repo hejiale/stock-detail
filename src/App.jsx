@@ -579,7 +579,7 @@ export default function App() {
         onClose={() => setBoardMarket(null)}
         onOpenStock={(row) => openStock(row, boardMarket)}
       />
-      <AiChatWidget pageTitle={meta.label} />
+      <AiChatWidget pageTitle={meta.label} pageKey={pageKey} />
     </AppContext.Provider>
   );
 }

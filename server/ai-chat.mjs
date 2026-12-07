@@ -87,7 +87,8 @@ const GENERAL_PROMPT = [
   "2. 回答控制在 500 字以内，直接输出纯文本；不要使用 Markdown 标题、表格、代码块、链接或 1./2./3. 编号列表，统一用「·」列点。",
   "3. 结合用户当前所在页面作答。不知道实时行情或数据时明确说明，禁止编造具体点位、涨跌幅、净值等实时数据。",
   "4. 不承诺收益，不给出个股或基金的买卖指令，不做绝对化判断。",
-  "5. 用户问与投资无关的问题时，简短回答并引导回行情、基金和资产配置。"
+  "5. 用户问与投资无关的问题时，简短回答并引导回行情、基金和资产配置。",
+  "6. 如果没有附带本地自选数据，不要声称能看到用户的自选或持仓；如果附带了，可以结合数据分析，但不得编造未提供的数据。"
 ].join("\n");
 
 const WATCHLIST_PROMPT = [
@@ -306,6 +307,10 @@ async function generateReply(messages, page, agent, watchlist) {
   ];
   if (agent === AGENT_WATCHLIST) {
     promptParts.push(formatWatchlist(watchlist));
+  } else if (watchlist) {
+    promptParts.push(
+      `用户这次问题涉及自选 / 持仓，以下是本地自选数据，回答时请结合：\n${formatWatchlist(watchlist)}`
+    );
   }
 
   const data = await fetchJson(

@@ -15,6 +15,7 @@ import {
   AGENT_QUICK_PROMPTS,
   AI_AGENTS,
   AI_MODEL_LABEL,
+  WATCHLIST_INTENT_RE,
   createWelcomeMessage,
   nowClock
 } from "../lib/aiChat";
@@ -90,8 +91,10 @@ function readHintSeen() {
   }
 }
 
-export default function AiChatWidget({ pageTitle }) {
+export default function AiChatWidget({ pageTitle, pageKey }) {
   const { message } = AntApp.useApp();
+  const watchPage = String(pageKey || "").startsWith("watch:");
+  const initialAgent = watchPage ? "watchlist" : "general";
 
   const [viewport, setViewport] = useState(() => ({
     w: window.innerWidth,
@@ -111,12 +114,12 @@ export default function AiChatWidget({ pageTitle }) {
   const [hintVisible, setHintVisible] = useState(() => !readHintSeen());
 
   const [messages, setMessages] = useState(() => [
-    createWelcomeMessage("general")
+    createWelcomeMessage(initialAgent)
   ]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const [phase, setPhase] = useState("idle");
-  const [agent, setAgent] = useState("general");
+  const [agent, setAgent] = useState(initialAgent);
   const [watchSummary, setWatchSummary] = useState(() => ({
     stocks: 0,
     funds: 0,
@@ -131,7 +134,7 @@ export default function AiChatWidget({ pageTitle }) {
   const seqRef = useRef(0);
   const listRef = useRef(null);
   const inputRef = useRef(null);
-  const agentRef = useRef("general");
+  const agentRef = useRef(initialAgent);
 
   const isMobile = viewport.w < 640;
 
@@ -195,7 +198,15 @@ export default function AiChatWidget({ pageTitle }) {
     let alive = true;
     getWatchlistSnapshot()
       .then((snapshot) => {
-        if (alive) setWatchSummary(snapshot);
+        if (!alive) return;
+        setWatchSummary(snapshot);
+        if (agentRef.current === "watchlist") {
+          setMessages((prev) =>
+            prev.length === 1 && prev[0].welcome
+              ? [createWelcomeMessage("watchlist", snapshot)]
+              : prev
+          );
+        }
       })
       .catch(() => {
         /* 本地存储不可用时保持空自选 */
@@ -363,7 +374,11 @@ export default function AiChatWidget({ pageTitle }) {
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
     setTyping(true);
-    setPhase(activeAgent === "watchlist" ? "collecting" : "thinking");
+    const needsWatchlist =
+      activeAgent === "watchlist" ||
+      watchPage ||
+      WATCHLIST_INTENT_RE.test(text);
+    setPhase(needsWatchlist ? "collecting" : "thinking");
 
     const controller = new AbortController();
     requestRef.current = controller;
@@ -371,7 +386,7 @@ export default function AiChatWidget({ pageTitle }) {
 
     try {
       let watchlist = null;
-      if (activeAgent === "watchlist") {
+      if (needsWatchlist) {
         watchlist = await loadWatchlistContext();
         if (requestRef.current !== controller) return;
         if (watchlist?.counts) {

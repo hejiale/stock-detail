@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleFundHoldingsRequest } from "./server/fund-holdings.mjs";
 import { handleMarketProxyRequest } from "./server/market-proxy.mjs";
+import { handleAiChatRequest, handleAiModelRequest } from "./server/ai-chat.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8787;
@@ -59,8 +60,14 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
 
     if (req.method === "OPTIONS") {
+      // AI 接口只给同源页面使用，不返回跨域许可，避免其他网页消耗本机模型额度
+      if (url.pathname.startsWith("/api/ai/")) {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       send(res, 204, "", {
-        "Access-Control-Allow-Methods": "GET,OPTIONS",
+        "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type"
       });
       return;
@@ -73,6 +80,16 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === "/api/market-proxy") {
       await handleMarketProxyRequest(url, res);
+      return;
+    }
+
+    if (url.pathname === "/api/ai/chat") {
+      await handleAiChatRequest(req, res);
+      return;
+    }
+
+    if (url.pathname === "/api/ai/model") {
+      await handleAiModelRequest(req, res);
       return;
     }
 
@@ -95,8 +112,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Serving ${ROOT}`);
   if (ROOT === __dirname) {
-    console.log("提示：尚未检测到 dist/，当前服务的是源码目录。");
-    console.log("     开发请用 npm run dev；生产请先 npm run build 再运行 node serve.mjs。");
+    console.log("提示：尚未检测到 dist/，当前服务的是源码目录，请先执行 npm run build");
   }
   console.log(`Local  http://127.0.0.1:${PORT}/`);
   console.log(`LAN    http://<本机局域网IP>:${PORT}/  （手机需连同一 WiFi）`);

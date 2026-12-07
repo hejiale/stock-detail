@@ -2,10 +2,11 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { handleFundHoldingsRequest } from "./server/fund-holdings.mjs";
 import { handleMarketProxyRequest } from "./server/market-proxy.mjs";
+import { handleAiChatRequest, handleAiModelRequest } from "./server/ai-chat.mjs";
 
-/** 本地开发 / 预览时代理基金持仓与行情接口，绕开防盗链 / 系统代理 / CORS 限制 */
+/** 本地开发 / 预览时代理基金持仓、行情与 AI 接口，绕开防盗链 / 系统代理 / CORS 限制 */
 function localApiProxy() {
-  const middleware = (req, res, next) => {
+  const middleware = async (req, res, next) => {
     let url;
     try {
       url = new URL(req.url || "/", "http://localhost");
@@ -14,11 +15,19 @@ function localApiProxy() {
       return;
     }
     if (url.pathname === "/api/fund-holdings") {
-      handleFundHoldingsRequest(url, res);
+      await handleFundHoldingsRequest(url, res);
       return;
     }
     if (url.pathname === "/api/market-proxy") {
-      handleMarketProxyRequest(url, res);
+      await handleMarketProxyRequest(url, res);
+      return;
+    }
+    if (url.pathname === "/api/ai/chat") {
+      await handleAiChatRequest(req, res);
+      return;
+    }
+    if (url.pathname === "/api/ai/model") {
+      await handleAiModelRequest(req, res);
       return;
     }
     next();

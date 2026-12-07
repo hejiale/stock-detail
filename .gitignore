@@ -2,3 +2,6 @@ node_modules/
 dist/
 .vite/
 npm-debug.log*
+
+# 本地 AI 模型密钥（不要提交）
+server/ai-chat.config.local.json

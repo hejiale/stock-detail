@@ -35,6 +35,7 @@ import StockDetailDrawer from "./components/StockDetailDrawer";
 import FundDetailModal from "./components/FundDetailModal";
 import CryptoDetailModal from "./components/CryptoDetailModal";
 import BoardsDrawer from "./components/BoardsDrawer";
+import AiChatWidget from "./components/AiChatWidget";
 
 import { AppContext } from "./lib/AppContext";
 import {
@@ -578,6 +579,7 @@ export default function App() {
         onClose={() => setBoardMarket(null)}
         onOpenStock={(row) => openStock(row, boardMarket)}
       />
+      <AiChatWidget pageTitle={meta.label} />
     </AppContext.Provider>
   );
 }

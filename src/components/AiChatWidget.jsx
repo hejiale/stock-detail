@@ -91,6 +91,59 @@ function readHintSeen() {
   }
 }
 
+function TypewriterBubble({ text, animate, onGrow }) {
+  const [visible, setVisible] = useState(() => (animate ? "" : text));
+  const growRef = useRef(onGrow);
+  growRef.current = onGrow;
+
+  useEffect(() => {
+    if (!animate) {
+      setVisible(text);
+      return undefined;
+    }
+
+    const reduced = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)"
+    )?.matches;
+    if (reduced) {
+      setVisible(text);
+      const frame = requestAnimationFrame(() => growRef.current?.());
+      return () => cancelAnimationFrame(frame);
+    }
+
+    let index = 0;
+    let timer = null;
+    setVisible("");
+    const chars = Array.from(text);
+    const step = Math.max(1, Math.ceil(chars.length / 200));
+    timer = setInterval(() => {
+      index = Math.min(chars.length, index + step);
+      setVisible(chars.slice(0, index).join(""));
+      if (index >= chars.length) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }, 18);
+
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [text, animate]);
+
+  useEffect(() => {
+    if (visible) growRef.current?.();
+  }, [visible]);
+
+  return (
+    <>
+      {visible}
+      {animate && visible.length < text.length ? (
+        <span className="ai-caret" aria-hidden="true" />
+      ) : null}
+    </>
+  );
+}
+
 export default function AiChatWidget({ pageTitle, pageKey }) {
   const { message } = AntApp.useApp();
   const watchPage = String(pageKey || "").startsWith("watch:");
@@ -135,8 +188,17 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const agentRef = useRef(initialAgent);
+  const scrollTickRef = useRef(0);
 
   const isMobile = viewport.w < 640;
+
+  const scrollToBottom = () => {
+    const now = Date.now();
+    if (now - scrollTickRef.current < 60) return;
+    scrollTickRef.current = now;
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
 
   const applyPos = (next) => {
     posRef.current = next;
@@ -432,7 +494,8 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
           id: nextId(),
           role: "assistant",
           content: reply,
-          time: nowClock()
+          time: nowClock(),
+          animate: true
         }
       ]);
     } catch (error) {
@@ -687,7 +750,17 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
                   {item.role === "assistant" ? assistantLabel : "我"}
                   <span>{item.time}</span>
                 </div>
-                <div className="ai-bubble">{item.content}</div>
+                <div className="ai-bubble">
+                  {item.role === "assistant" ? (
+                    <TypewriterBubble
+                      text={item.content}
+                      animate={item.animate === true}
+                      onGrow={scrollToBottom}
+                    />
+                  ) : (
+                    item.content
+                  )}
+                </div>
                 {item.role === "assistant" ? (
                   <Button
                     className="ai-copy"

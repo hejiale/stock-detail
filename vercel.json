@@ -1,0 +1,16 @@
+{
+  "functions": {
+    "api/ai/chat.js": {
+      "maxDuration": 60
+    },
+    "api/ai/model.js": {
+      "maxDuration": 15
+    },
+    "api/market-proxy.js": {
+      "maxDuration": 30
+    },
+    "api/fund-holdings.js": {
+      "maxDuration": 30
+    }
+  }
+}

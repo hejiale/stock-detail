@@ -399,6 +399,11 @@ export default function AiChatWidget({ pageTitle }) {
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
+        if (response.status === 404) {
+          throw new Error(
+            "AI 接口未部署（404），请确认 Vercel 已部署 api/ai/chat"
+          );
+        }
         throw new Error(data?.error || `AI 服务返回 ${response.status}`);
       }
       const reply = String(data?.reply || "").trim();

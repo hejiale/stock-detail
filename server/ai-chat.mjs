@@ -70,7 +70,8 @@ const PROVIDER_ID = String(
 const MAX_TOKENS =
   Number(process.env.AI_CHAT_MAX_TOKENS || FILE_CONFIG.maxTokens) || 2048;
 const REQUEST_TIMEOUT_MS =
-  Number(process.env.AI_CHAT_TIMEOUT_MS || FILE_CONFIG.timeoutMs) || 90000;
+  Number(process.env.AI_CHAT_TIMEOUT_MS || FILE_CONFIG.timeoutMs) ||
+  (process.env.VERCEL ? 45000 : 90000);
 
 const rateBuckets = new Map();
 
@@ -415,6 +416,27 @@ function readJsonBody(req) {
   });
 }
 
+/**
+ * Vercel 等平台可能已经把请求体解析到 req.body。
+ * 这里兼容“已解析对象 / JSON 字符串 / Buffer”三种情况；未提供时再读流。
+ */
+function bodyOverrideToObject(bodyOverride) {
+  if (bodyOverride === undefined) return undefined;
+  let value = bodyOverride;
+  if (Buffer.isBuffer(value)) {
+    value = value.toString("utf8");
+  }
+  if (typeof value === "string") {
+    if (!value.trim()) return {};
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw new Error("请求内容不是合法 JSON");
+    }
+  }
+  return value;
+}
+
 function allowRequest(req) {
   const ip = req.socket?.remoteAddress || "unknown";
   const now = Date.now();
@@ -452,7 +474,7 @@ const MISSING_KEY_MESSAGE =
   "未配置 AI 模型密钥，请在 server/ai-chat.config.local.json 中填写 apiKey，或设置 AI_CHAT_API_KEY 环境变量";
 
 /** 供 Vite / 静态服务共用的中间件处理函数 */
-export async function handleAiChatRequest(req, res) {
+export async function handleAiChatRequest(req, res, bodyOverride) {
   if (req.method !== "POST") {
     sendJson(res, 405, { error: "仅支持 POST" });
     return;
@@ -475,7 +497,10 @@ export async function handleAiChatRequest(req, res) {
   }
 
   try {
-    const body = await readJsonBody(req);
+    let body = bodyOverrideToObject(bodyOverride);
+    if (body === undefined) {
+      body = await readJsonBody(req);
+    }
     const messages = normalizeMessages(body?.messages);
     if (!messages) {
       sendJson(res, 400, { error: "对话内容无效" });

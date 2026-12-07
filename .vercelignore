@@ -1,0 +1,2 @@
+# 不要把本地模型密钥上传到 Vercel
+server/ai-chat.config.local.json

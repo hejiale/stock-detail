@@ -5,6 +5,7 @@ import {
   BulbOutlined,
   CloseOutlined,
   CopyOutlined,
+  LineChartOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
@@ -145,7 +146,7 @@ function TypewriterBubble({ text, animate, onGrow }) {
   );
 }
 
-export default function AiChatWidget({ pageTitle, pageKey }) {
+export default function AiChatWidget({ pageTitle, pageKey, activeStock = null }) {
   const { message } = AntApp.useApp();
   const watchPage = String(pageKey || "").startsWith("watch:");
   const initialAgent = watchPage ? "watchlist" : "general";
@@ -471,7 +472,15 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
           agent: activeAgent,
           messages: history,
           page: pageTitle || "",
-          watchlist
+          watchlist,
+          stock: activeStock
+            ? {
+                code: activeStock.code || "",
+                name: activeStock.name || "",
+                market:
+                  activeStock.market != null ? Number(activeStock.market) : null
+              }
+            : null
         }),
         signal: controller.signal
       });
@@ -496,7 +505,8 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
           role: "assistant",
           content: reply,
           time: nowClock(),
-          animate: true
+          animate: true,
+          market: data?.marketData || null
         }
       ]);
     } catch (error) {
@@ -690,9 +700,11 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
               <span className="ai-head-sub-text">
                 {agent === "watchlist"
                   ? "已关联本地自选 · 可做风险分析"
-                  : agent === "chokepoint"
-                    ? "供应链瓶颈框架 · 不预测大盘"
-                    : "在线 · 可解读行情与自选"}
+                  : activeStock
+                    ? `已关联 ${activeStock.name || activeStock.code} · 可问走势`
+                    : agent === "chokepoint"
+                      ? "供应链瓶颈框架 · 不预测大盘"
+                      : "在线 · 可解读行情与自选"}
               </span>
               <span className="ai-model ai-model-sm" title={modelLabel}>
                 <ThunderboltOutlined />
@@ -763,6 +775,27 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
                 <div className="ai-msg-meta">
                   {item.role === "assistant" ? assistantLabel : "我"}
                   <span>{item.time}</span>
+                  {item.market ? (
+                    <span
+                      className="ai-msg-context"
+                      data-tone={
+                        item.market.changePct > 0
+                          ? "up"
+                          : item.market.changePct < 0
+                            ? "down"
+                            : "flat"
+                      }
+                      title={`已附加 ${item.market.name}（${item.market.code}）${item.market.from} 至 ${item.market.to} 的日 K 数据，来源：${item.market.source}`}
+                    >
+                      <LineChartOutlined />
+                      {item.market.code} · {item.market.days} 日
+                      {item.market.changePct == null
+                        ? ""
+                        : ` ${item.market.changePct > 0 ? "+" : ""}${Number(
+                            item.market.changePct
+                          ).toFixed(2)}%`}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="ai-bubble">
                   {item.role === "assistant" ? (
@@ -815,6 +848,21 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
         </div>
 
         <div className="ai-quick">
+          {activeStock && agent === "general" ? (
+            <Button
+              className="ai-chip ai-chip-stock"
+              size="small"
+              disabled={typing}
+              onClick={() =>
+                sendText(
+                  `${activeStock.name || activeStock.code} 最近一个月的走势怎么样？`
+                )
+              }
+            >
+              <LineChartOutlined />
+              {(activeStock.name || activeStock.code) + " 近一个月走势"}
+            </Button>
+          ) : null}
           {quickPrompts.map((prompt) => (
             <Button
               className="ai-chip"

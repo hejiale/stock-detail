@@ -21,6 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHOKEPOINT_PROMPT } from "./skills/chokepoint.mjs";
 import { buildFinanceMethodsPrompt } from "./skills/finance-methods.mjs";
+import { getStockTrendContext, needsMarketData } from "./market-data.mjs";
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH =
@@ -307,7 +308,7 @@ async function fetchJson(url, options, timeoutMs) {
   return data;
 }
 
-async function generateReply(messages, page, agent, watchlist) {
+async function generateReply(messages, page, agent, watchlist, marketBlock) {
   const agentPrompt =
     agent === AGENT_CHOKEPOINT
       ? CHOKEPOINT_PROMPT
@@ -315,6 +316,7 @@ async function generateReply(messages, page, agent, watchlist) {
         ? WATCHLIST_PROMPT
         : GENERAL_PROMPT;
   const promptParts = [agentPrompt, `当前页面：${page || "未指定"}`];
+  if (marketBlock) promptParts.push(marketBlock);
   if (agent === AGENT_GENERAL) {
     const methodPrompt = buildFinanceMethodsPrompt(
       messages[messages.length - 1]?.content
@@ -398,6 +400,20 @@ function normalizePage(page) {
     .replace(/[\r\n]+/g, " ")
     .trim()
     .slice(0, 40);
+}
+
+/** 前端可以显式带上来当前打开的股票（代码 / 名称 / 市场号） */
+function normalizeStockInput(input) {
+  if (!input || typeof input !== "object") return null;
+  const code = cleanText(input.code, 12);
+  const name = cleanText(input.name, 30);
+  if (!code && !name) return null;
+  const market = Number(input.market);
+  return {
+    code,
+    name,
+    market: Number.isFinite(market) ? market : null
+  };
 }
 
 function readJsonBody(req) {
@@ -530,13 +546,60 @@ export async function handleAiChatRequest(req, res, bodyOverride) {
 
     const agent = normalizeAgent(body?.agent);
     const watchlist = normalizeWatchlist(body?.watchlist);
+    const stockInput = normalizeStockInput(body?.stock);
+    const lastUserText =
+      [...messages].reverse().find((item) => item.role === "user")?.content ||
+      "";
+
+    let marketContext = null;
+    try {
+      marketContext = await getStockTrendContext({
+        stock: stockInput,
+        text: lastUserText
+      });
+    } catch (error) {
+      // 行情源偶发不可用时不阻断对话，只让模型按「拿不到数据」处理
+      console.error(
+        "[ai-chat] 行情拉取失败:",
+        String(error?.message || error).replace(/\s+/g, " ").slice(0, 120)
+      );
+    }
+
+    if (!marketContext && stockInput && needsMarketData(lastUserText)) {
+      marketContext = {
+        block: `【行情数据】服务端尝试拉取 ${stockInput.name || stockInput.code}（${stockInput.code}）的日 K 失败，本轮没有真实行情可用。请明确告诉用户“这次没取到行情数据”，不要凭印象编造价格、涨跌和均线。`,
+        stock: null,
+        summary: null,
+        source: null
+      };
+    }
+
     const reply = await generateReply(
       messages,
       normalizePage(body?.page),
       agent,
-      watchlist
+      watchlist,
+      marketContext?.block
     );
-    sendJson(res, 200, { reply, model: MODEL_INFO, agent });
+    const payloadMarketData =
+      marketContext?.summary && marketContext.stock
+        ? {
+            code: marketContext.stock.code,
+            name: marketContext.stock.name,
+            market: marketContext.stock.market,
+            days: marketContext.summary.days,
+            from: marketContext.summary.from,
+            to: marketContext.summary.to,
+            changePct: marketContext.summary.changePct,
+            source: marketContext.source
+          }
+        : null;
+    sendJson(res, 200, {
+      reply,
+      model: MODEL_INFO,
+      agent,
+      marketData: payloadMarketData
+    });
   } catch (error) {
     const message = safeErrorMessage(error);
     console.error("[ai-chat]", message);

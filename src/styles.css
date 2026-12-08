@@ -1816,6 +1816,34 @@ body {
   font-size: 10px;
 }
 
+.ai-msg-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.07);
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.ai-msg-context .anticon {
+  font-size: 9px;
+}
+
+.ai-msg-context[data-tone="up"] {
+  border-color: rgba(255, 92, 92, 0.28);
+  color: var(--up);
+}
+
+.ai-msg-context[data-tone="down"] {
+  border-color: rgba(34, 199, 122, 0.28);
+  color: var(--down);
+}
+
 .ai-bubble {
   padding: 9px 11px;
   border: 1px solid rgba(148, 163, 184, 0.12);
@@ -1935,6 +1963,22 @@ body {
 .ai-chip.ant-btn:disabled {
   color: var(--muted-2);
   opacity: 0.55;
+}
+
+.ai-chip-stock.ant-btn {
+  border-color: rgba(76, 157, 255, 0.35);
+  background: rgba(76, 157, 255, 0.12);
+  color: #cfe4ff;
+}
+
+.ai-chip-stock.ant-btn:hover:not(:disabled) {
+  border-color: rgba(76, 157, 255, 0.55) !important;
+  background: rgba(76, 157, 255, 0.18) !important;
+  color: #e2eeff !important;
+}
+
+.ai-chip-stock .anticon {
+  font-size: 10px;
 }
 
 .ai-compose {

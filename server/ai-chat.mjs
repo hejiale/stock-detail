@@ -1,10 +1,15 @@
 /**
- * AI 投研助手后端 · 直连 OpenAI 兼容的大模型接口
+ * AI 投研助手后端 · HTTP 层
  *
- * 不依赖任何外部 AI 客户端服务，直接调用 OpenAI 兼容的大模型接口。
- * 模型地址、密钥、模型名从环境变量或本地
- * server/ai-chat.config.local.json 读取（该文件已被 .gitignore 忽略）。
- * 首次配置可复制 server/ai-chat.config.example.json 为本地配置文件并填写 apiKey。
+ * 这一层只做四件事：
+ *   1. 读取 / 校验请求（JSON、大小、频率、消息清洗）
+ *   2. 让 data-context 取回个股 / 基金的真实数据
+ *   3. 让 agents 决定用哪个 Agent、拼出系统提示词
+ *   4. 调用 OpenAI 兼容接口并返回结果
+ *
+ * Agent 提示词在 server/agents/*，行情取数在 server/market-data.mjs 与
+ * server/fund-data.mjs，方法论在 server/skills/finance-methods.mjs，
+ * 这里不再混放任何 Agent 业务逻辑。
  *
  * 环境变量：
  *   AI_CHAT_BASE_URL    OpenAI 兼容接口的 baseURL
@@ -19,14 +24,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CHOKEPOINT_PROMPT } from "./skills/chokepoint.mjs";
-import { buildFinanceMethodsPrompt } from "./skills/finance-methods.mjs";
-import { getStockTrendContext, needsMarketData } from "./market-data.mjs";
+import { cleanText } from "./text-utils.mjs";
+import { resolveDataContext } from "./data-context.mjs";
 import {
-  getFundTrendContext,
-  looksLikeFundCode,
-  needsFundData
-} from "./fund-data.mjs";
+  DEFAULT_AGENT_ID,
+  agentLabel,
+  buildSystemPrompt,
+  normalizeWatchlist,
+  resolveAgentId
+} from "./agents/index.mjs";
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH =
@@ -83,44 +89,14 @@ const REQUEST_TIMEOUT_MS =
 
 const rateBuckets = new Map();
 
-const AGENT_GENERAL = "general";
-const AGENT_WATCHLIST = "watchlist";
-const AGENT_CHOKEPOINT = "chokepoint";
-const AGENT_IDS = new Set([
-  AGENT_GENERAL,
-  AGENT_WATCHLIST,
-  AGENT_CHOKEPOINT
-]);
-const MAX_WATCH_ITEMS = 50;
-
-const GENERAL_PROMPT = [
-  "你是「西方财富 · 行情工作台」内置的 AI 投研助手，服务对象是关注全球行情的普通投资者。",
-  "回答要求：",
-  "1. 用简体中文回答，先给结论，再用「·」列出 2-4 条依据或操作思路。",
-  "2. 回答控制在 500 字以内，直接输出纯文本；不要使用 Markdown 标题、表格、代码块、链接或 1./2./3. 编号列表，统一用「·」列点。",
-  "3. 结合用户当前所在页面作答。不知道实时行情或数据时明确说明，禁止编造具体点位、涨跌幅、净值等实时数据。",
-  "4. 不承诺收益，不给出个股或基金的买卖指令，不做绝对化判断。",
-  "5. 用户问与投资无关的问题时，简短回答并引导回行情、基金和资产配置。",
-  "6. 如果没有附带本地自选数据，不要声称能看到用户的自选或持仓；如果附带了，可以结合数据分析，但不得编造未提供的数据。"
-].join("\n");
-
-const WATCHLIST_PROMPT = [
-  "你是「西方财富 · 行情工作台」的自选分析 Agent。用户会把本机保存的自选股和自选基金数据交给你分析。",
-  "分析要求：",
-  "1. 先给总体结论，再从市场 / 资产分布、集中度、结构分化、风险点四个角度用「·」列点说明。",
-  "2. 股票分析：按市场（A股 / 美股 / 港股 / 日股 / 韩股）统计分布，结合名称与标签判断行业 / 风格集中度；没有持仓金额时不要虚构权重，只能用数量与涨跌描述。",
-  "3. 基金分析：结合基金名称、代码、净值和日涨跌幅推断大致类型；无法确认类型时明确说明。指出股票与基金可能的重叠方向，但不要编造持仓。",
-  "4. 给出 2-5 条可执行的观察或整理建议，例如降低集中度、补充防御资产、建立复盘清单，不直接给出买卖指令。",
-  "5. 只使用提供的自选数据与公开常识；行情、涨跌幅、净值缺失时明确说明，禁止编造价格、净值、行业或持仓数据。",
-  "6. 回答控制在 500 字以内，纯文本；不要使用 Markdown 标题、表格、代码块、链接或 1./2./3. 编号列表，统一用「·」列点。",
-  "7. 如果自选数据为空，提示用户先到「自选个股 / 自选基金」添加标的。"
-].join("\n");
-
 const MODEL_INFO = {
   providerID: PROVIDER_ID,
   modelID: MODEL,
   name: MODEL_NAME
 };
+
+const MISSING_KEY_MESSAGE =
+  "未配置 AI 模型密钥，请在 server/ai-chat.config.local.json 中填写 apiKey，或设置 AI_CHAT_API_KEY 环境变量";
 
 function sendJson(res, status, body) {
   res.writeHead(status, {
@@ -140,138 +116,10 @@ function extractContent(content) {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
     return content
-      .map((item) =>
-        typeof item === "string" ? item : item?.text || ""
-      )
+      .map((item) => (typeof item === "string" ? item : item?.text || ""))
       .join("");
   }
   return "";
-}
-
-function cleanText(value, maxLength) {
-  return String(value ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxLength);
-}
-
-function numberOrNull(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function formatNumber(value, digits = 2) {
-  if (value === null || value === undefined) return "暂缺";
-  return String(Number(Number(value).toFixed(digits)));
-}
-
-function formatPercent(value) {
-  if (value === null || value === undefined) return "暂缺";
-  return `${value > 0 ? "+" : ""}${formatNumber(value, 2)}%`;
-}
-
-function normalizeAgent(value) {
-  const id = cleanText(value, 20);
-  return AGENT_IDS.has(id) ? id : AGENT_GENERAL;
-}
-
-function normalizeStockItem(item) {
-  if (!item || typeof item !== "object") return null;
-  const code = cleanText(item.code, 20);
-  if (!code) return null;
-  return {
-    code,
-    name: cleanText(item.name, 60) || code,
-    market: cleanText(item.market, 12) || "未知",
-    price: numberOrNull(item.price),
-    changePercent: numberOrNull(item.changePercent),
-    tag: cleanText(item.tag, 20),
-    watchedAt: cleanText(item.watchedAt, 40)
-  };
-}
-
-function normalizeFundItem(item) {
-  if (!item || typeof item !== "object") return null;
-  const code = cleanText(item.code, 20);
-  if (!code) return null;
-  return {
-    code,
-    name: cleanText(item.name, 60) || code,
-    nav: numberOrNull(item.nav),
-    dayChangePercent: numberOrNull(item.dayChangePercent),
-    date: cleanText(item.date, 20),
-    watchedAt: cleanText(item.watchedAt, 40)
-  };
-}
-
-function normalizeWatchlist(input) {
-  if (!input || typeof input !== "object") return null;
-  return {
-    updatedAt: cleanText(input.updatedAt, 40),
-    truncated: input.truncated === true,
-    stocks: Array.isArray(input.stocks)
-      ? input.stocks.slice(0, MAX_WATCH_ITEMS).map(normalizeStockItem).filter(Boolean)
-      : [],
-    funds: Array.isArray(input.funds)
-      ? input.funds.slice(0, MAX_WATCH_ITEMS).map(normalizeFundItem).filter(Boolean)
-      : []
-  };
-}
-
-function formatWatchlist(watchlist) {
-  if (!watchlist) {
-    return "【本地自选数据】用户未提供。若用户要求分析自选，请提示需要先在页面加载本地自选数据。";
-  }
-
-  const stocks = watchlist.stocks || [];
-  const funds = watchlist.funds || [];
-  if (!stocks.length && !funds.length) {
-    return "【本地自选数据】当前为空。请提示用户先到「自选个股 / 自选基金」添加标的，再进行分析。";
-  }
-
-  const lines = [
-    "【本地自选数据】",
-    `数据更新时间：${watchlist.updatedAt || "未知"}`
-  ];
-
-  if (stocks.length) {
-    const marketCounts = new Map();
-    stocks.forEach((item) => {
-      marketCounts.set(item.market, (marketCounts.get(item.market) || 0) + 1);
-    });
-    const marketText = [...marketCounts]
-      .map(([market, count]) => `${market} ${count} 只`)
-      .join("、");
-    lines.push(`自选股共 ${stocks.length} 只${marketText ? `（${marketText}）` : ""}：`);
-    stocks.forEach((item) => {
-      const tag = item.tag ? `，标签：${item.tag}` : "";
-      const watched = item.watchedAt
-        ? `，加入时间：${item.watchedAt.slice(0, 10)}`
-        : "";
-      lines.push(
-        `· [${item.market}] ${item.name}（${item.code}）：价格 ${formatNumber(item.price)}，涨跌幅 ${formatPercent(item.changePercent)}${tag}${watched}`
-      );
-    });
-  }
-
-  if (funds.length) {
-    lines.push(`自选基金共 ${funds.length} 只：`);
-    funds.forEach((item) => {
-      const date = item.date ? `，净值日期 ${item.date.slice(0, 10)}` : "";
-      lines.push(
-        `· ${item.name}（${item.code}）：净值 ${formatNumber(item.nav, 4)}，日涨跌幅 ${formatPercent(item.dayChangePercent)}${date}`
-      );
-    });
-  }
-
-  if (watchlist.truncated) {
-    lines.push("说明：自选数量较多，以上仅展示前 50 只。");
-  }
-  lines.push(
-    "说明：以上价格、涨跌幅和净值来自用户浏览器页面拉取的行情快照，可能延迟或缺失；用户未提供的行业、仓位和持仓金额一律不得虚构。"
-  );
-  return lines.join("\n");
 }
 
 async function fetchJson(url, options, timeoutMs) {
@@ -313,29 +161,8 @@ async function fetchJson(url, options, timeoutMs) {
   return data;
 }
 
-async function generateReply(messages, page, agent, watchlist, marketBlock) {
-  const agentPrompt =
-    agent === AGENT_CHOKEPOINT
-      ? CHOKEPOINT_PROMPT
-      : agent === AGENT_WATCHLIST
-        ? WATCHLIST_PROMPT
-        : GENERAL_PROMPT;
-  const promptParts = [agentPrompt, `当前页面：${page || "未指定"}`];
-  if (marketBlock) promptParts.push(marketBlock);
-  if (agent === AGENT_GENERAL) {
-    const methodPrompt = buildFinanceMethodsPrompt(
-      messages[messages.length - 1]?.content
-    );
-    if (methodPrompt) promptParts.push(methodPrompt);
-  }
-  if (agent === AGENT_WATCHLIST) {
-    promptParts.push(formatWatchlist(watchlist));
-  } else if (agent === AGENT_GENERAL && watchlist) {
-    promptParts.push(
-      `用户这次问题涉及自选 / 持仓，以下是本地自选数据，回答时请结合：\n${formatWatchlist(watchlist)}`
-    );
-  }
-
+/** 调用模型；系统提示词由 agents 层拼好传进来 */
+async function generateReply(systemPrompt, messages) {
   const data = await fetchJson(
     chatEndpoint(),
     {
@@ -347,10 +174,7 @@ async function generateReply(messages, page, agent, watchlist, marketBlock) {
       body: JSON.stringify({
         model: MODEL,
         messages: [
-          {
-            role: "system",
-            content: promptParts.join("\n\n")
-          },
+          { role: "system", content: systemPrompt },
           ...messages
         ],
         temperature: 0.7,
@@ -428,13 +252,6 @@ function normalizeFundInput(input) {
   const name = cleanText(input.name, 40);
   if (!code && !name) return null;
   return { code, name };
-}
-
-function logMarketError(kind, error) {
-  console.error(
-    `[ai-chat] ${kind}拉取失败:`,
-    String(error?.message || error).replace(/\s+/g, " ").slice(0, 120)
-  );
 }
 
 function readJsonBody(req) {
@@ -528,9 +345,6 @@ function safeErrorMessage(error) {
   return `AI 服务暂时不可用：${raw.slice(0, 120)}`;
 }
 
-const MISSING_KEY_MESSAGE =
-  "未配置 AI 模型密钥，请在 server/ai-chat.config.local.json 中填写 apiKey，或设置 AI_CHAT_API_KEY 环境变量";
-
 /** 供 Vite / 静态服务共用的中间件处理函数 */
 export async function handleAiChatRequest(req, res, bodyOverride) {
   if (req.method !== "POST") {
@@ -559,108 +373,52 @@ export async function handleAiChatRequest(req, res, bodyOverride) {
     if (body === undefined) {
       body = await readJsonBody(req);
     }
+
     const messages = normalizeMessages(body?.messages);
     if (!messages) {
       sendJson(res, 400, { error: "对话内容无效" });
       return;
     }
 
-    const agent = normalizeAgent(body?.agent);
-    const watchlist = normalizeWatchlist(body?.watchlist);
-    const stockInput = normalizeStockInput(body?.stock);
-    const fundInput = normalizeFundInput(body?.fund);
+    const page = normalizePage(body?.page);
     const lastUserText =
       [...messages].reverse().find((item) => item.role === "user")?.content ||
       "";
+    const stockInput = normalizeStockInput(body?.stock);
+    const fundInput = normalizeFundInput(body?.fund);
+    const watchlist = normalizeWatchlist(body?.watchlist);
 
-    let dataBlock = null;
-    let payloadMarketData = null;
+    // 1) 取真实行情 / 净值（失败也不阻断对话，由模型如实说明）
+    const dataContext = await resolveDataContext({
+      stockInput,
+      fundInput,
+      text: lastUserText
+    });
 
-    const runFund = async () => {
-      try {
-        const ctx = await getFundTrendContext({
-          fund: fundInput,
-          text: lastUserText
-        });
-        if (!ctx) return false;
-        dataBlock = ctx.block;
-        payloadMarketData = {
-          kind: "fund",
-          code: ctx.fund.code,
-          name: ctx.fund.name,
-          days: ctx.summary.days,
-          sparse: ctx.sparse === true,
-          from: ctx.summary.from,
-          to: ctx.summary.to,
-          changePct: ctx.summary.changePct,
-          source: "基金净值"
-        };
-        return true;
-      } catch (error) {
-        logMarketError("基金净值", error);
-        return false;
-      }
-    };
-
-    const runStock = async () => {
-      try {
-        const ctx = await getStockTrendContext({
-          stock: stockInput,
-          text: lastUserText
-        });
-        if (!ctx) return false;
-        dataBlock = ctx.block;
-        payloadMarketData = {
-          kind: "stock",
-          code: ctx.stock.code,
-          name: ctx.stock.name,
-          market: ctx.stock.market,
-          days: ctx.summary.days,
-          from: ctx.summary.from,
-          to: ctx.summary.to,
-          changePct: ctx.summary.changePct,
-          source: ctx.source
-        };
-        return true;
-      } catch (error) {
-        logMarketError("个股行情", error);
-        return false;
-      }
-    };
-
-    // 基金关键词优先走净值；否则先按个股处理，再回退到基金（例如只给 6 位代码）
-    const fundFirst =
-      !!fundInput ||
-      needsFundData(lastUserText) ||
-      looksLikeFundCode(lastUserText);
-    if (fundFirst) await runFund();
-    if (!dataBlock) await runStock();
-    if (!dataBlock && !fundFirst) await runFund();
-
-    if (
-      !dataBlock &&
-      (stockInput || fundInput) &&
-      (needsMarketData(lastUserText) || needsFundData(lastUserText))
-    ) {
-      const explicitFund = !!fundInput;
-      const label = explicitFund
-        ? `${fundInput.name || fundInput.code}（${fundInput.code}）的净值`
-        : `${stockInput.name || stockInput.code}（${stockInput.code}）的日 K`;
-      dataBlock = `【行情数据】服务端尝试拉取 ${label} 失败，本轮没有真实行情可用。请明确告诉用户“这次没取到数据”，不要凭印象编造价格、净值、涨跌和均线。`;
-    }
-
-    const reply = await generateReply(
-      messages,
-      normalizePage(body?.page),
-      agent,
+    // 2) 关键词路由 → 选 Agent → 拼系统提示词
+    const agentId = resolveAgentId({
+      requested: body?.agent,
+      text: lastUserText,
+      page,
+      // 已经定位到具体个股 / 基金时，说明用户在问这只标的，而不是在做自选组合分析
+      hasAssetContext: !!(stockInput || fundInput || dataContext.marketData)
+    });
+    const systemPrompt = buildSystemPrompt({
+      agentId,
+      page,
+      text: lastUserText,
       watchlist,
-      dataBlock
-    );
+      dataBlock: dataContext.block
+    });
+
+    // 3) 调模型
+    const reply = await generateReply(systemPrompt, messages);
     sendJson(res, 200, {
       reply,
       model: MODEL_INFO,
-      agent,
-      marketData: payloadMarketData
+      agent: agentId || DEFAULT_AGENT_ID,
+      agentLabel: agentLabel(agentId),
+      marketData: dataContext.marketData
     });
   } catch (error) {
     const message = safeErrorMessage(error);

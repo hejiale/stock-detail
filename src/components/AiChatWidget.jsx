@@ -1,21 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App as AntApp, Button, Input, Tooltip } from "antd";
 import {
-  ApartmentOutlined,
-  BulbOutlined,
   CloseOutlined,
   CopyOutlined,
   LineChartOutlined,
   PlusOutlined,
-  ReloadOutlined,
   SafetyCertificateOutlined,
   SendOutlined,
-  StarOutlined,
   ThunderboltOutlined
 } from "@ant-design/icons";
 import {
-  AGENT_QUICK_PROMPTS,
-  AI_AGENTS,
+  AGENT_LABELS,
   AI_MODEL_LABEL,
   WATCHLIST_INTENT_RE,
   createWelcomeMessage,
@@ -154,7 +149,6 @@ export default function AiChatWidget({
 }) {
   const { message } = AntApp.useApp();
   const watchPage = String(pageKey || "").startsWith("watch:");
-  const initialAgent = watchPage ? "watchlist" : "general";
 
   const [viewport, setViewport] = useState(() => ({
     w: window.innerWidth,
@@ -173,13 +167,10 @@ export default function AiChatWidget({
   const [open, setOpen] = useState(false);
   const [hintVisible, setHintVisible] = useState(() => !readHintSeen());
 
-  const [messages, setMessages] = useState(() => [
-    createWelcomeMessage(initialAgent)
-  ]);
+  const [messages, setMessages] = useState(() => [createWelcomeMessage()]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const [phase, setPhase] = useState("idle");
-  const [agent, setAgent] = useState(initialAgent);
   const [watchSummary, setWatchSummary] = useState(() => ({
     stocks: 0,
     funds: 0,
@@ -194,7 +185,6 @@ export default function AiChatWidget({
   const seqRef = useRef(0);
   const listRef = useRef(null);
   const inputRef = useRef(null);
-  const agentRef = useRef(initialAgent);
   const scrollTickRef = useRef(0);
 
   const isMobile = viewport.w < 640;
@@ -269,13 +259,11 @@ export default function AiChatWidget({
       .then((snapshot) => {
         if (!alive) return;
         setWatchSummary(snapshot);
-        if (agentRef.current === "watchlist") {
-          setMessages((prev) =>
-            prev.length === 1 && prev[0].welcome
-              ? [createWelcomeMessage("watchlist", snapshot)]
-              : prev
-          );
-        }
+        setMessages((prev) =>
+          prev.length === 1 && prev[0].welcome
+            ? [createWelcomeMessage(snapshot)]
+            : prev
+        );
       })
       .catch(() => {
         /* 本地存储不可用时保持空自选 */
@@ -283,7 +271,7 @@ export default function AiChatWidget({
     return () => {
       alive = false;
     };
-  }, [open, agent]);
+  }, [open]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -424,7 +412,6 @@ export default function AiChatWidget({
     const text = String(raw ?? input).trim();
     if (!text || typing || requestRef.current) return;
 
-    const activeAgent = agent;
     const userMessage = {
       id: nextId(),
       role: "user",
@@ -443,10 +430,8 @@ export default function AiChatWidget({
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
     setTyping(true);
-    const needsWatchlist =
-      activeAgent === "watchlist" ||
-      (activeAgent === "general" &&
-        (watchPage || WATCHLIST_INTENT_RE.test(text)));
+    // 自选数据只在可能用到时采集，避免每条消息都拉一次行情
+    const needsWatchlist = watchPage || WATCHLIST_INTENT_RE.test(text);
     setPhase(needsWatchlist ? "collecting" : "thinking");
 
     const controller = new AbortController();
@@ -474,7 +459,6 @@ export default function AiChatWidget({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          agent: activeAgent,
           messages: history,
           page: pageTitle || "",
           watchlist,
@@ -517,7 +501,8 @@ export default function AiChatWidget({
           content: reply,
           time: nowClock(),
           animate: true,
-          market: data?.marketData || null
+          market: data?.marketData || null,
+          agentName: data?.agentLabel || AGENT_LABELS[data?.agent] || AGENT_LABELS.general
         }
       ]);
     } catch (error) {
@@ -558,51 +543,7 @@ export default function AiChatWidget({
     setTyping(false);
     setPhase("idle");
     setInput("");
-    setMessages([createWelcomeMessage(agent, watchSummary)]);
-  };
-
-  const refreshWatchSummary = async (targetAgent = agent) => {
-    const snapshot = await getWatchlistSnapshot();
-    setWatchSummary(snapshot);
-    if (targetAgent === "watchlist" && agentRef.current === "watchlist") {
-      setMessages((prev) =>
-        prev.length === 1 && prev[0].welcome
-          ? [createWelcomeMessage("watchlist", snapshot)]
-          : prev
-      );
-    }
-    return snapshot;
-  };
-
-  const switchAgent = (next) => {
-    if (next === agent) return;
-    if (requestRef.current) {
-      const controller = requestRef.current;
-      requestRef.current = null;
-      controller.abort();
-    }
-    clearWatchlistContextCache();
-    agentRef.current = next;
-    setAgent(next);
-    setTyping(false);
-    setPhase("idle");
-    setInput("");
-    setMessages([createWelcomeMessage(next, watchSummary)]);
-    if (next === "watchlist") {
-      refreshWatchSummary("watchlist").catch(() => {});
-    }
-  };
-
-  const refreshWatchlist = async () => {
-    clearWatchlistContextCache();
-    const snapshot = await refreshWatchSummary("watchlist");
-    if (snapshot.stocks + snapshot.funds > 0) {
-      message.success(
-        `已刷新：${snapshot.stocks} 只股票 · ${snapshot.funds} 只基金`
-      );
-    } else {
-      message.info("本地自选为空，先添加自选后再分析");
-    }
+    setMessages([createWelcomeMessage(watchSummary)]);
   };
 
   const copyMessage = async (content) => {
@@ -640,17 +581,6 @@ export default function AiChatWidget({
   }, [isMobile, pos, viewport]);
 
   const canSend = !!input.trim() && !typing;
-  const quickPrompts = AGENT_QUICK_PROMPTS[agent] || [];
-  const assistantLabel =
-    agent === "watchlist"
-      ? "自选分析 Agent"
-      : agent === "chokepoint"
-        ? "卡脖子选股 Agent"
-        : "AI 助手";
-  const watchCountLabel =
-    watchSummary.stocks + watchSummary.funds > 0
-      ? `${watchSummary.stocks} 股 · ${watchSummary.funds} 基金`
-      : "未添加自选";
 
   return (
     <>
@@ -709,15 +639,13 @@ export default function AiChatWidget({
             <div className="ai-head-sub">
               <span className="ai-status-dot" />
               <span className="ai-head-sub-text">
-                {agent === "watchlist"
-                  ? "已关联本地自选 · 可做风险分析"
-                  : activeFund
-                    ? `已关联 ${activeFund.name || activeFund.code} · 可问净值走势`
-                    : activeStock
-                      ? `已关联 ${activeStock.name || activeStock.code} · 可问走势`
-                      : agent === "chokepoint"
-                        ? "供应链瓶颈框架 · 不预测大盘"
-                        : "在线 · 可解读行情与自选"}
+                {activeFund
+                  ? `已关联 ${activeFund.name || activeFund.code} · 可问净值走势`
+                  : activeStock
+                    ? `已关联 ${activeStock.name || activeStock.code} · 可问走势`
+                    : watchPage
+                      ? "已关联本地自选 · 可做组合分析"
+                      : "在线 · 直接提问即可"}
               </span>
               <span className="ai-model ai-model-sm" title={modelLabel}>
                 <ThunderboltOutlined />
@@ -745,39 +673,6 @@ export default function AiChatWidget({
           </div>
         </header>
 
-        <div className="ai-agent-bar">
-          {AI_AGENTS.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              className="ai-agent-tab"
-              data-active={agent === item.id ? "true" : "false"}
-              onClick={() => switchAgent(item.id)}
-              title={item.description}
-            >
-              {item.id === "watchlist" ? (
-                <StarOutlined />
-              ) : item.id === "chokepoint" ? (
-                <ApartmentOutlined />
-              ) : (
-                <BulbOutlined />
-              )}
-              <span>{item.short}</span>
-            </button>
-          ))}
-          {agent === "watchlist" ? (
-            <button
-              type="button"
-              className="ai-agent-refresh"
-              onClick={refreshWatchlist}
-              title="刷新本地自选数据（数据来自浏览器 localStorage）"
-            >
-              <ReloadOutlined />
-              <span>{watchCountLabel}</span>
-            </button>
-          ) : null}
-        </div>
-
         <div className="ai-messages" ref={listRef}>
           {messages.map((item) => (
             <div className="ai-msg" data-role={item.role} data-error={item.error ? "true" : "false"} key={item.id}>
@@ -786,7 +681,9 @@ export default function AiChatWidget({
               </div>
               <div className="ai-msg-main">
                 <div className="ai-msg-meta">
-                  {item.role === "assistant" ? assistantLabel : "我"}
+                  {item.role === "assistant"
+                    ? item.agentName || AGENT_LABELS.general
+                    : "我"}
                   <span>{item.time}</span>
                   {item.market ? (
                     <span
@@ -845,7 +742,7 @@ export default function AiChatWidget({
               </div>
               <div className="ai-msg-main">
                 <div className="ai-msg-meta">
-                  {assistantLabel}
+                  AI 助手
                   <span>
                     {phase === "collecting"
                       ? "正在读取本地自选"
@@ -860,41 +757,6 @@ export default function AiChatWidget({
               </div>
             </div>
           ) : null}
-        </div>
-
-        <div className="ai-quick">
-          {agent === "general" && (activeStock || activeFund) ? (
-            <Button
-              className="ai-chip ai-chip-stock"
-              size="small"
-              disabled={typing}
-              onClick={() =>
-                sendText(
-                  activeFund
-                    ? `${activeFund.name || activeFund.code} 最近一个月的净值走势怎么样？`
-                    : `${activeStock.name || activeStock.code} 最近一个月的走势怎么样？`
-                )
-              }
-            >
-              <LineChartOutlined />
-              {(activeFund?.name ||
-                activeFund?.code ||
-                activeStock?.name ||
-                activeStock?.code) +
-                (activeFund ? " 近一个月净值" : " 近一个月走势")}
-            </Button>
-          ) : null}
-          {quickPrompts.map((prompt) => (
-            <Button
-              className="ai-chip"
-              size="small"
-              key={prompt}
-              disabled={typing}
-              onClick={() => sendText(prompt)}
-            >
-              {prompt}
-            </Button>
-          ))}
         </div>
 
         <div className="ai-compose">

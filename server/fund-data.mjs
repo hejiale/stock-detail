@@ -140,17 +140,19 @@ function fundNameCandidates(text) {
   return [...new Set(stripped.match(/[\u4e00-\u9fa5]{2,8}/g) || [])].slice(0, 3);
 }
 
-/** 在搜索结果里挑最像的那只：名称匹配优先，其次 A 类份额、名称更短的 */
+/** 在搜索结果里挑最像的那只：必须有名字重叠，其次看份额类型与名称长度 */
 function pickFund(found, keyword) {
   const key = String(keyword || "").replace(/\s/g, "");
   const scored = found
     .map((item) => {
       const name = item.name.replace(/\s/g, "");
-      let score = 0;
-      if (name === key) score += 100;
-      else if (name.startsWith(key)) score += 40;
-      else if (name.includes(key)) score += 20;
-      else if (key.includes(name)) score += 10;
+      const exact = name === key;
+      // 完全沾不上边的结果直接丢弃，避免「我的自选股风险」匹配到「南方黄金股A」
+      const contains = name.includes(key) || key.includes(name);
+      if (!exact && !contains) return { item, score: -1 };
+
+      let score = exact ? 100 : name.startsWith(key) ? 60 : 20;
+      if (key.length <= 2) score -= 10;
       for (const rule of FUND_SUFFIX_SCORE) {
         if (rule.pattern.test(name)) {
           score += rule.score;
@@ -160,8 +162,9 @@ function pickFund(found, keyword) {
       score += Math.max(0, 10 - name.length / 4);
       return { item, score };
     })
+    .filter((entry) => entry.score >= 10)
     .sort((a, b) => b.score - a.score);
-  return scored.length && scored[0].score >= 10 ? scored[0].item : null;
+  return scored.length ? scored[0].item : null;
 }
 
 /* ------------------------------------------------------------------ */

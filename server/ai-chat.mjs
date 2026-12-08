@@ -26,6 +26,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanText } from "./text-utils.mjs";
 import { resolveDataContext } from "./data-context.mjs";
+import { buildMarketClockBlock } from "./market-clock.mjs";
 import {
   DEFAULT_AGENT_ID,
   agentLabel,
@@ -395,7 +396,13 @@ export async function handleAiChatRequest(req, res, bodyOverride) {
       text: lastUserText
     });
 
-    // 2) 关键词路由 → 选 Agent → 拼系统提示词
+    // 2) 关键词路由 → 选 Agent → 拼系统提示词（含交易时段与数据新鲜度）
+    const clockBlock = buildMarketClockBlock({
+      page,
+      market: stockInput?.market ?? null,
+      text: lastUserText,
+      lastBarDate: dataContext.lastBarDate || ""
+    });
     const agentId = resolveAgentId({
       requested: body?.agent,
       text: lastUserText,
@@ -408,7 +415,8 @@ export async function handleAiChatRequest(req, res, bodyOverride) {
       page,
       text: lastUserText,
       watchlist,
-      dataBlock: dataContext.block
+      dataBlock: dataContext.block,
+      clockBlock
     });
 
     // 3) 调模型

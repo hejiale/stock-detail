@@ -13,6 +13,7 @@ import {
   normalizeWatchlist
 } from "./watchlist.mjs";
 import { CHOKEPOINT_AGENT } from "./chokepoint.mjs";
+import { buildDebateBlock } from "../skills/debate.mjs";
 import { routeAgent, CHOKEPOINT_INTENT_RE, WATCHLIST_INTENT_RE } from "./router.mjs";
 
 export { formatWatchlist, normalizeWatchlist };
@@ -55,16 +56,21 @@ export function buildSystemPrompt({
   page = "",
   text = "",
   watchlist = null,
-  dataBlock = ""
+  dataBlock = "",
+  clockBlock = ""
 } = {}) {
   const agent = AGENT_MAP.get(agentId) || GENERAL_AGENT;
   const parts = [agent.prompt, `当前页面：${page || "未指定"}`];
 
+  if (clockBlock) parts.push(clockBlock);
   if (dataBlock) parts.push(dataBlock);
 
   if (agent.id === "general" || agent.id === "watchlist") {
     const methodBlock = buildMethodBlock(text);
     if (methodBlock) parts.push(methodBlock);
+
+    const debateBlock = buildDebateBlock(text);
+    if (debateBlock) parts.push(debateBlock);
   }
 
   if (agent.id === "watchlist") {

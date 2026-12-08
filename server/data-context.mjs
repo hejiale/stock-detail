@@ -13,6 +13,7 @@ import {
   looksLikeFundCode,
   needsFundData
 } from "./fund-data.mjs";
+import { buildTechScoreBlock, needsTechScore } from "./indicators.mjs";
 
 function logError(kind, error) {
   console.error(
@@ -49,19 +50,20 @@ function fundPayload(fund, summary, sparse) {
   };
 }
 
-const EMPTY = { block: "", marketData: null };
+const EMPTY = { block: "", marketData: null, lastBarDate: "" };
 
 /**
  * @param {object} input
  * @param {object|null} input.stockInput   前端带来的当前个股
  * @param {object|null} input.fundInput    前端带来的当前基金
  * @param {string} input.text              用户这轮的问题
- * @returns {Promise<{ block: string, marketData: object|null }>}
+ * @returns {Promise<{ block: string, marketData: object|null, lastBarDate: string }>}
  */
 export async function resolveDataContext({ stockInput, fundInput, text }) {
   const question = String(text || "");
   let block = "";
   let marketData = null;
+  let lastBarDate = "";
 
   const runFund = async () => {
     try {
@@ -72,6 +74,7 @@ export async function resolveDataContext({ stockInput, fundInput, text }) {
       if (!ctx) return false;
       block = ctx.block;
       marketData = fundPayload(ctx.fund, ctx.summary, ctx.sparse);
+      lastBarDate = ctx.summary.to;
       return true;
     } catch (error) {
       logError("基金净值", error);
@@ -81,13 +84,19 @@ export async function resolveDataContext({ stockInput, fundInput, text }) {
 
   const runStock = async () => {
     try {
+      // 技术面评分卡需要 MA60 与 MACD，顺带把窗口拉到 120 根
+      const withTech = needsTechScore(question);
       const ctx = await getStockTrendContext({
         stock: stockInput,
-        text: question
+        text: question,
+        minDays: withTech ? 120 : 0
       });
       if (!ctx) return false;
-      block = ctx.block;
+      block = withTech
+        ? `${ctx.block}\n\n${buildTechScoreBlock(ctx.stock, ctx.rows)}`
+        : ctx.block;
       marketData = stockPayload(ctx.stock, ctx.summary, ctx.source);
+      lastBarDate = ctx.summary.to;
       return true;
     } catch (error) {
       logError("个股行情", error);
@@ -110,5 +119,5 @@ export async function resolveDataContext({ stockInput, fundInput, text }) {
       : `【行情数据】服务端尝试拉取 ${stockInput.name || stockInput.code}（${stockInput.code}）的日 K 失败，本轮没有真实行情可用。请明确告诉用户“这次没取到数据”，不要凭印象编造价格、涨跌和均线。`;
   }
 
-  return { block, marketData };
+  return { block, marketData, lastBarDate };
 }

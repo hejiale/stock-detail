@@ -27,7 +27,7 @@ node serve.mjs    # 自动服务 dist/，http://127.0.0.1:8787
 - **债券**：国债/地方债/企业债/可转债，可转债展示正股、转股价、溢价率等扩展字段。
 - **贵金属 / 原油 / 美联储 / 虚拟币**：分类行情、利率曲线、EFFR 历史、币安现货与 K 线详情。
 - **移动端**：桌面为固定侧栏，窄屏自动切换为抽屉菜单，表格可横向滚动。
-- **AI 投研助手**：右侧可拖拽悬浮球，直连大模型；不设 Agent 标签，按问题自动路由到通用 / 自选分析 / 卡脖子；问个股走势或基金净值时先在服务端取数再分析；回复带打字机效果。
+- **AI 投研助手**：右侧可拖拽悬浮球，直连大模型；不设 Agent 标签，按问题自动路由到通用 / 自选分析 / 卡脖子；问个股走势或基金净值时先在服务端取数再分析；支持技术面评分卡、多空对照与交易时段感知；回复带打字机效果。
 
 ## AI 投研助手
 
@@ -61,6 +61,18 @@ node serve.mjs    # 自动服务 dist/，http://127.0.0.1:8787
 - 实现：`server/skills/finance-methods.mjs`，按用户这轮问题正则命中，最多注入 2 套方法，总长度截断 3200 字符。
 - 通用 Agent 和自选分析 Agent 都会按需引用；卡脖子 Agent 只用供应链框架。
 - 来源、采用与排除清单见 `skills/himself65-finance-skills/README.md`。
+
+### 分析增强（三个框架）
+
+| 能力 | 借鉴来源 | 触发 | 实现 |
+| --- | --- | --- | --- |
+| 技术面评分卡 | [chjm-ai/stock-daily-analysis-skill](https://github.com/chjm-ai/stock-daily-analysis-skill)（MIT） | 技术面 / MACD / RSI / 均线 / 指标 / 评分 / 金叉 / 超买 | `server/indicators.mjs`：用真实日 K 算 MA5/10/20/60、MACD、RSI6/14、BIAS6/20、量比，按 30/25/20/15/10 分项打分 → 综合信号（强势 / 偏强 / 中性 / 偏弱 / 弱势） |
+| 多空对照 | [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents)（Apache-2.0） | 该不该买 / 能不能追 / 看多还是看空 / 加仓减仓 / 风险大不大 | `server/skills/debate.mjs`：要求模型先给倾向，再分别列多头、空头论据（必须引用数据），最后给风险经理的失效条件与可验证观察项 |
+| 交易时段感知 | [ZhuLinsen/daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis)（MIT） | 每次问答自动注入 | `server/market-clock.mjs`：按交易所时区判断盘前 / 集合竞价 / 交易中 / 午休 / 盘后 / 周末，并结合日 K 最后一根的日期提示「这不是今天的行情」 |
+
+- 三项都只借鉴分析结构与指标口径，**未复制上游代码或提示词**，也不执行任何 Python；上游均为 MIT / Apache-2.0。
+- 成交量、价格、净值全部来自服务端已拉取的真实数据；指标样本不足 30 根时会直接说明「无法计算」。
+- 技术面评分卡会把日 K 窗口拉到 120 根（够算 MA60），但提示词里只列最近 22 根明细，避免上下文膨胀。
 
 ### 实时走势数据（服务端拉取）
 
@@ -221,19 +233,40 @@ Skill 清单（不是单个可运行 Skill）：
 
 ### F. 本项目的接入选择
 
-本项目优先接入 **`fadewalk/serenity-stock-choke`**（MIT、零依赖、A/HK/US、提示词驱动），原因：
+判断标准只有三条：**能改写成提示词 / 指标计算（不跑上游脚本）**、**License 明确（MIT / Apache-2.0）**、**不引入新的商业 API Key**。
 
-- 不需要在 Vercel / 浏览器运行外部 Python 脚本；
-- 不需要厂商 Token；
-- 与现有 AI 面板的 Agent 机制可以直接结合；
-- 分析框架和风险约束清晰，适合先做“产业链研究”能力。
+#### 已接入
 
-暂未直接接入：
+| 项目 | 许可 | 用到的部分 | 实现位置 |
+| --- | --- | --- | --- |
+| [fadewalk/serenity-stock-choke](https://github.com/fadewalk/serenity-stock-choke) | MIT | 卡脖子六步法提示词 | `server/skills/chokepoint.mjs` |
+| [himself65/finance-skills](https://github.com/himself65/finance-skills) | MIT | 估值三角验证 / SEPA / 流动性 / 相关性 / ETF 折溢价 | `server/skills/finance-methods.mjs` |
+| [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents) | Apache-2.0 | 多空研究员 + 风险经理的角色结构 | `server/skills/debate.mjs` |
+| [ZhuLinsen/daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis) | MIT | 市场阶段（盘前/盘中/午休/盘后）+ 数据新鲜度约束 | `server/market-clock.mjs` |
+| [chjm-ai/stock-daily-analysis-skill](https://github.com/chjm-ai/stock-daily-analysis-skill) | MIT | 均线 / MACD / RSI / 乖离 / 量能 → 信号评分卡 | `server/indicators.mjs` |
 
-- `BitSoulStockSkill`：需要 Python 依赖和厂商 Token，适合独立后端服务。
-- `finance-quant-skills`：功能最全，但仓库未检测到明确 License，且是插件集合；建议先作为外部 Skill 使用，不直接复制进仓库。
-- `himself65/finance-skills`：MIT，但偏 yfinance / 全球市场，脚本较重，适合后续做估值、相关性、流动性等专项。
-- `akshare-stock-skill`：MIT，但依赖 Python + AKShare，需要单独的数据服务。
+以上都只借鉴分析结构与指标口径，未复制上游代码或提示词文本。
+
+#### 只借鉴、不搬代码
+
+| 项目 | 原因 |
+| --- | --- |
+| [xiongcp/stock-skill](https://github.com/xiongcp/stock-skill)（Apache-2.0） | K 线结构分析必须跑 Python 3.12 脚本，回答只引用脚本输出；且与已接入的 SEPA 方法重叠较高 |
+| [shouldnotappearcalm/a-share-skill](https://github.com/shouldnotappearcalm/a-share-skill)（MIT） | 本质是 akshare 取数脚本集合，与现有东财数据链路重复 |
+
+#### 不接入
+
+| 项目 | 卡点 |
+| --- | --- |
+| `pseudo-longinus/quant-buddy-skills` | 需要 quant-buddy API Key 与官方 API |
+| `BitSoulTech/BitSoulStockSkill` | Python + 厂商 Token + 完整回测框架，需独立服务 |
+| `lzwme/finance-quant-skills`、`liusai0820/Stock-Analysis-Skill` | 仓库无明确 License，不能复制进本项目 |
+| `akshare` / `tushare` / `yfinance` / `akshare-stock-skill` | Python 数据源，与现有东财链路重复 |
+| `financial-datasets/mcp-server`、`maverick-mcp`、`akshare-one-mcp`、`stock-screener` | MCP 服务，本项目没有 MCP 客户端 |
+| `TradingAgents-CN` | License 非标准（NOASSERTION），且是 100MB+ 的 Python 系统 |
+| `OpenBB` | 数据平台级体量，不适合嵌入静态站 + Serverless |
+| `qlib` / `FinRL` / `FinGPT` / `RD-Agent` / `FinRobot` / `vnpy` / `nautilus_trader` / `ai-hedge-fund` / `Vibe-Trading` | 训练、回测或交易引擎，运行形态与本项目不匹配 |
+| C 组全部量化框架 | 回测引擎，不属于「页面内分析助手」范畴 |
 
 ---
 
@@ -246,6 +279,8 @@ server/
   data-context.mjs         取数编排：判断走个股日 K 还是基金净值
   market-data.mjs          个股日 K：东财 → 腾讯 / 新浪
   fund-data.mjs            基金净值：东财数据中心 + lsjz + 沪深300 基准
+  indicators.mjs           技术面指标与评分卡（MA/MACD/RSI/BIAS/量比）
+  market-clock.mjs         交易时段判断（盘前/盘中/午休/盘后/周末）
   text-utils.mjs           服务端通用文本工具
   agents/
     index.mjs              Agent 注册表与系统提示词组装
@@ -256,7 +291,8 @@ server/
   skills/
     chokepoint.mjs         Serenity 卡脖子框架提示词
     finance-methods.mjs    估值 / SEPA / 流动性 / 相关性 / ETF 方法论
-skills/                    已接入的 Agent Skill 存档（Serenity、finance-skills）
+    debate.mjs             多空对照模式
+skills/                    已接入的 Agent Skill 存档（Serenity、finance-skills、分析框架）
 src/
   main.jsx                 入口、AntD 暗色主题
   App.jsx                  布局、侧栏菜单、页头搜索、全局弹层

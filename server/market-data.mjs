@@ -599,9 +599,14 @@ function formatPrice(value) {
  * 单标的 22 个交易日约 1.4k 字符，控制在这里是为了不把上下文撑爆。
  */
 export function buildTrendPromptBlock(stock, klines) {
-  const rows = klines?.rows || [];
-  const summary = summarizeSeries(rows);
+  const allRows = klines?.rows || [];
+  const summary = summarizeSeries(allRows);
   if (!summary) return "";
+
+  // 技术面评分需要长窗口，但逐日明细只列最近 22 根，避免把提示词撑爆
+  const maxRows = 22;
+  const rows =
+    allRows.length > maxRows ? allRows.slice(-maxRows) : allRows;
 
   const name = stock.name || klines.name || stock.code;
   const typeName = stock.typeName ? `，${stock.typeName}` : "";
@@ -619,7 +624,9 @@ export function buildTrendPromptBlock(stock, klines) {
     `标的：${name}（${stock.code}${typeName}）｜数据源：${klines.source} 日 K 前复权｜区间：${summary.from} 至 ${summary.to}，共 ${summary.days} 个交易日`,
     `区间统计：${changeText}；最高 ${formatPrice(summary.high)} / 最低 ${formatPrice(summary.low)}（振幅 ${formatUnsignedPct(summary.amplitude)}）；上涨 ${summary.upDays} 天 / 下跌 ${summary.downDays} 天；年化波动率 ${summary.volatility == null ? "暂缺" : `${summary.volatility.toFixed(1)}%`}；最大回撤 ${formatSignedPct(summary.maxDrawdown)}${amountText}`,
     `均线：MA5 ${formatPrice(summary.ma5)} / MA10 ${formatPrice(summary.ma10)} / MA20 ${formatPrice(summary.ma20)}；最新收盘相对 MA20 ${formatSignedPct(summary.vsMa20)}`,
-    "逐日数据（日期 开 高 低 收 涨跌幅 成交量）："
+    rows.length < allRows.length
+      ? `逐日数据（日期 开 高 低 收 涨跌幅 成交量）：以下只列最近 ${rows.length} 根，更早的 ${allRows.length - rows.length} 根已用于区间统计与技术指标计算`
+      : "逐日数据（日期 开 高 低 收 涨跌幅 成交量）："
   ];
 
   for (const row of rows) {
@@ -656,9 +663,15 @@ export function needsMarketData(text) {
  * 统一入口：解析标的 → 拉 K 线 → 生成提示词块
  * @returns {Promise<null | { stock, block, summary, days, source }>}
  */
-export async function getStockTrendContext({ stock, text, force = false } = {}) {
+export async function getStockTrendContext({
+  stock,
+  text,
+  force = false,
+  minDays = 0
+} = {}) {
   const question = String(text || "");
-  const wantsTrend = force || needsMarketData(question);
+  const wantsTrend =
+    force || TREND_INTENT_RE.test(question) || PRICE_INTENT_RE.test(question);
   const explicit = stock && (stock.code || stock.name);
 
   if (!wantsTrend && !explicit) return null;
@@ -666,7 +679,7 @@ export async function getStockTrendContext({ stock, text, force = false } = {}) 
   const resolved = await resolveStock(stock || {}, question);
   if (!resolved) return null;
 
-  const days = pickWindowDays(question);
+  const days = Math.max(pickWindowDays(question), Number(minDays) || 0);
   const klines = await fetchDailyKlines(resolved, days);
   const summary = summarizeSeries(klines.rows);
   if (!summary) return null;
@@ -677,6 +690,8 @@ export async function getStockTrendContext({ stock, text, force = false } = {}) 
     block: buildTrendPromptBlock(merged, klines),
     summary,
     days: summary.days,
-    source: klines.source
+    source: klines.source,
+    rows: klines.rows,
+    lastBarDate: summary.to
   };
 }

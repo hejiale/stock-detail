@@ -583,6 +583,11 @@ export default function App() {
         pageTitle={meta.label}
         pageKey={pageKey}
         activeStock={stockSel?.holding || null}
+        activeFund={
+          fundSel
+            ? { code: fundSel.code || "", name: fundSel.name || "" }
+            : null
+        }
       />
     </AppContext.Provider>
   );

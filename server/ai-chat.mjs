@@ -22,6 +22,11 @@ import { fileURLToPath } from "node:url";
 import { CHOKEPOINT_PROMPT } from "./skills/chokepoint.mjs";
 import { buildFinanceMethodsPrompt } from "./skills/finance-methods.mjs";
 import { getStockTrendContext, needsMarketData } from "./market-data.mjs";
+import {
+  getFundTrendContext,
+  looksLikeFundCode,
+  needsFundData
+} from "./fund-data.mjs";
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH =
@@ -416,6 +421,22 @@ function normalizeStockInput(input) {
   };
 }
 
+/** 前端可以显式带上来当前打开的基金（6 位代码 / 名称） */
+function normalizeFundInput(input) {
+  if (!input || typeof input !== "object") return null;
+  const code = cleanText(input.code, 12);
+  const name = cleanText(input.name, 40);
+  if (!code && !name) return null;
+  return { code, name };
+}
+
+function logMarketError(kind, error) {
+  console.error(
+    `[ai-chat] ${kind}拉取失败:`,
+    String(error?.message || error).replace(/\s+/g, " ").slice(0, 120)
+  );
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -547,31 +568,85 @@ export async function handleAiChatRequest(req, res, bodyOverride) {
     const agent = normalizeAgent(body?.agent);
     const watchlist = normalizeWatchlist(body?.watchlist);
     const stockInput = normalizeStockInput(body?.stock);
+    const fundInput = normalizeFundInput(body?.fund);
     const lastUserText =
       [...messages].reverse().find((item) => item.role === "user")?.content ||
       "";
 
-    let marketContext = null;
-    try {
-      marketContext = await getStockTrendContext({
-        stock: stockInput,
-        text: lastUserText
-      });
-    } catch (error) {
-      // 行情源偶发不可用时不阻断对话，只让模型按「拿不到数据」处理
-      console.error(
-        "[ai-chat] 行情拉取失败:",
-        String(error?.message || error).replace(/\s+/g, " ").slice(0, 120)
-      );
-    }
+    let dataBlock = null;
+    let payloadMarketData = null;
 
-    if (!marketContext && stockInput && needsMarketData(lastUserText)) {
-      marketContext = {
-        block: `【行情数据】服务端尝试拉取 ${stockInput.name || stockInput.code}（${stockInput.code}）的日 K 失败，本轮没有真实行情可用。请明确告诉用户“这次没取到行情数据”，不要凭印象编造价格、涨跌和均线。`,
-        stock: null,
-        summary: null,
-        source: null
-      };
+    const runFund = async () => {
+      try {
+        const ctx = await getFundTrendContext({
+          fund: fundInput,
+          text: lastUserText
+        });
+        if (!ctx) return false;
+        dataBlock = ctx.block;
+        payloadMarketData = {
+          kind: "fund",
+          code: ctx.fund.code,
+          name: ctx.fund.name,
+          days: ctx.summary.days,
+          sparse: ctx.sparse === true,
+          from: ctx.summary.from,
+          to: ctx.summary.to,
+          changePct: ctx.summary.changePct,
+          source: "基金净值"
+        };
+        return true;
+      } catch (error) {
+        logMarketError("基金净值", error);
+        return false;
+      }
+    };
+
+    const runStock = async () => {
+      try {
+        const ctx = await getStockTrendContext({
+          stock: stockInput,
+          text: lastUserText
+        });
+        if (!ctx) return false;
+        dataBlock = ctx.block;
+        payloadMarketData = {
+          kind: "stock",
+          code: ctx.stock.code,
+          name: ctx.stock.name,
+          market: ctx.stock.market,
+          days: ctx.summary.days,
+          from: ctx.summary.from,
+          to: ctx.summary.to,
+          changePct: ctx.summary.changePct,
+          source: ctx.source
+        };
+        return true;
+      } catch (error) {
+        logMarketError("个股行情", error);
+        return false;
+      }
+    };
+
+    // 基金关键词优先走净值；否则先按个股处理，再回退到基金（例如只给 6 位代码）
+    const fundFirst =
+      !!fundInput ||
+      needsFundData(lastUserText) ||
+      looksLikeFundCode(lastUserText);
+    if (fundFirst) await runFund();
+    if (!dataBlock) await runStock();
+    if (!dataBlock && !fundFirst) await runFund();
+
+    if (
+      !dataBlock &&
+      (stockInput || fundInput) &&
+      (needsMarketData(lastUserText) || needsFundData(lastUserText))
+    ) {
+      const explicitFund = !!fundInput;
+      const label = explicitFund
+        ? `${fundInput.name || fundInput.code}（${fundInput.code}）的净值`
+        : `${stockInput.name || stockInput.code}（${stockInput.code}）的日 K`;
+      dataBlock = `【行情数据】服务端尝试拉取 ${label} 失败，本轮没有真实行情可用。请明确告诉用户“这次没取到数据”，不要凭印象编造价格、净值、涨跌和均线。`;
     }
 
     const reply = await generateReply(
@@ -579,21 +654,8 @@ export async function handleAiChatRequest(req, res, bodyOverride) {
       normalizePage(body?.page),
       agent,
       watchlist,
-      marketContext?.block
+      dataBlock
     );
-    const payloadMarketData =
-      marketContext?.summary && marketContext.stock
-        ? {
-            code: marketContext.stock.code,
-            name: marketContext.stock.name,
-            market: marketContext.stock.market,
-            days: marketContext.summary.days,
-            from: marketContext.summary.from,
-            to: marketContext.summary.to,
-            changePct: marketContext.summary.changePct,
-            source: marketContext.source
-          }
-        : null;
     sendJson(res, 200, {
       reply,
       model: MODEL_INFO,

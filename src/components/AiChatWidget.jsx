@@ -146,7 +146,12 @@ function TypewriterBubble({ text, animate, onGrow }) {
   );
 }
 
-export default function AiChatWidget({ pageTitle, pageKey, activeStock = null }) {
+export default function AiChatWidget({
+  pageTitle,
+  pageKey,
+  activeStock = null,
+  activeFund = null
+}) {
   const { message } = AntApp.useApp();
   const watchPage = String(pageKey || "").startsWith("watch:");
   const initialAgent = watchPage ? "watchlist" : "general";
@@ -480,6 +485,12 @@ export default function AiChatWidget({ pageTitle, pageKey, activeStock = null })
                 market:
                   activeStock.market != null ? Number(activeStock.market) : null
               }
+            : null,
+          fund: activeFund
+            ? {
+                code: activeFund.code || "",
+                name: activeFund.name || ""
+              }
             : null
         }),
         signal: controller.signal
@@ -700,11 +711,13 @@ export default function AiChatWidget({ pageTitle, pageKey, activeStock = null })
               <span className="ai-head-sub-text">
                 {agent === "watchlist"
                   ? "已关联本地自选 · 可做风险分析"
-                  : activeStock
-                    ? `已关联 ${activeStock.name || activeStock.code} · 可问走势`
-                    : agent === "chokepoint"
-                      ? "供应链瓶颈框架 · 不预测大盘"
-                      : "在线 · 可解读行情与自选"}
+                  : activeFund
+                    ? `已关联 ${activeFund.name || activeFund.code} · 可问净值走势`
+                    : activeStock
+                      ? `已关联 ${activeStock.name || activeStock.code} · 可问走势`
+                      : agent === "chokepoint"
+                        ? "供应链瓶颈框架 · 不预测大盘"
+                        : "在线 · 可解读行情与自选"}
               </span>
               <span className="ai-model ai-model-sm" title={modelLabel}>
                 <ThunderboltOutlined />
@@ -788,7 +801,9 @@ export default function AiChatWidget({ pageTitle, pageKey, activeStock = null })
                       title={`已附加 ${item.market.name}（${item.market.code}）${item.market.from} 至 ${item.market.to} 的日 K 数据，来源：${item.market.source}`}
                     >
                       <LineChartOutlined />
-                      {item.market.code} · {item.market.days} 日
+                      {item.market.kind === "fund" ? "基金 " : ""}
+                      {item.market.code} · {item.market.days}
+                      {item.market.sparse ? " 期" : " 日"}
                       {item.market.changePct == null
                         ? ""
                         : ` ${item.market.changePct > 0 ? "+" : ""}${Number(
@@ -848,19 +863,25 @@ export default function AiChatWidget({ pageTitle, pageKey, activeStock = null })
         </div>
 
         <div className="ai-quick">
-          {activeStock && agent === "general" ? (
+          {agent === "general" && (activeStock || activeFund) ? (
             <Button
               className="ai-chip ai-chip-stock"
               size="small"
               disabled={typing}
               onClick={() =>
                 sendText(
-                  `${activeStock.name || activeStock.code} 最近一个月的走势怎么样？`
+                  activeFund
+                    ? `${activeFund.name || activeFund.code} 最近一个月的净值走势怎么样？`
+                    : `${activeStock.name || activeStock.code} 最近一个月的走势怎么样？`
                 )
               }
             >
               <LineChartOutlined />
-              {(activeStock.name || activeStock.code) + " 近一个月走势"}
+              {(activeFund?.name ||
+                activeFund?.code ||
+                activeStock?.name ||
+                activeStock?.code) +
+                (activeFund ? " 近一个月净值" : " 近一个月走势")}
             </Button>
           ) : null}
           {quickPrompts.map((prompt) => (

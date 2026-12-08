@@ -2114,6 +2114,10 @@ body {
     font-size: 11px;
   }
 
+  .ai-agent-tab .anticon {
+    display: none;
+  }
+
   .ai-agent-refresh {
     font-size: 9.5px;
   }

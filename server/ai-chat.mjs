@@ -19,6 +19,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CHOKEPOINT_PROMPT } from "./skills/chokepoint.mjs";
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH =
@@ -77,7 +78,12 @@ const rateBuckets = new Map();
 
 const AGENT_GENERAL = "general";
 const AGENT_WATCHLIST = "watchlist";
-const AGENT_IDS = new Set([AGENT_GENERAL, AGENT_WATCHLIST]);
+const AGENT_CHOKEPOINT = "chokepoint";
+const AGENT_IDS = new Set([
+  AGENT_GENERAL,
+  AGENT_WATCHLIST,
+  AGENT_CHOKEPOINT
+]);
 const MAX_WATCH_ITEMS = 50;
 
 const GENERAL_PROMPT = [
@@ -301,13 +307,16 @@ async function fetchJson(url, options, timeoutMs) {
 }
 
 async function generateReply(messages, page, agent, watchlist) {
-  const promptParts = [
-    agent === AGENT_WATCHLIST ? WATCHLIST_PROMPT : GENERAL_PROMPT,
-    `当前页面：${page || "未指定"}`
-  ];
+  const agentPrompt =
+    agent === AGENT_CHOKEPOINT
+      ? CHOKEPOINT_PROMPT
+      : agent === AGENT_WATCHLIST
+        ? WATCHLIST_PROMPT
+        : GENERAL_PROMPT;
+  const promptParts = [agentPrompt, `当前页面：${page || "未指定"}`];
   if (agent === AGENT_WATCHLIST) {
     promptParts.push(formatWatchlist(watchlist));
-  } else if (watchlist) {
+  } else if (agent === AGENT_GENERAL && watchlist) {
     promptParts.push(
       `用户这次问题涉及自选 / 持仓，以下是本地自选数据，回答时请结合：\n${formatWatchlist(watchlist)}`
     );

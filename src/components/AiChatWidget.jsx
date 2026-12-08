@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App as AntApp, Button, Input, Tooltip } from "antd";
 import {
+  ApartmentOutlined,
   BulbOutlined,
   CloseOutlined,
   CopyOutlined,
@@ -438,8 +439,8 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
     setTyping(true);
     const needsWatchlist =
       activeAgent === "watchlist" ||
-      watchPage ||
-      WATCHLIST_INTENT_RE.test(text);
+      (activeAgent === "general" &&
+        (watchPage || WATCHLIST_INTENT_RE.test(text)));
     setPhase(needsWatchlist ? "collecting" : "thinking");
 
     const controller = new AbortController();
@@ -619,7 +620,12 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
 
   const canSend = !!input.trim() && !typing;
   const quickPrompts = AGENT_QUICK_PROMPTS[agent] || [];
-  const assistantLabel = agent === "watchlist" ? "自选分析 Agent" : "AI 助手";
+  const assistantLabel =
+    agent === "watchlist"
+      ? "自选分析 Agent"
+      : agent === "chokepoint"
+        ? "卡脖子选股 Agent"
+        : "AI 助手";
   const watchCountLabel =
     watchSummary.stocks + watchSummary.funds > 0
       ? `${watchSummary.stocks} 股 · ${watchSummary.funds} 基金`
@@ -684,7 +690,9 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
               <span className="ai-head-sub-text">
                 {agent === "watchlist"
                   ? "已关联本地自选 · 可做风险分析"
-                  : "在线 · 可解读行情与自选"}
+                  : agent === "chokepoint"
+                    ? "供应链瓶颈框架 · 不预测大盘"
+                    : "在线 · 可解读行情与自选"}
               </span>
               <span className="ai-model ai-model-sm" title={modelLabel}>
                 <ThunderboltOutlined />
@@ -722,7 +730,13 @@ export default function AiChatWidget({ pageTitle, pageKey }) {
               onClick={() => switchAgent(item.id)}
               title={item.description}
             >
-              {item.id === "watchlist" ? <StarOutlined /> : <BulbOutlined />}
+              {item.id === "watchlist" ? (
+                <StarOutlined />
+              ) : item.id === "chokepoint" ? (
+                <ApartmentOutlined />
+              ) : (
+                <BulbOutlined />
+              )}
               <span>{item.short}</span>
             </button>
           ))}

@@ -18,6 +18,12 @@ export const AI_AGENTS = [
     short: "自选分析",
     name: "自选分析 Agent",
     description: "关联本地自选股 / 基金，分析集中度与风险"
+  },
+  {
+    id: "chokepoint",
+    short: "卡脖子",
+    name: "卡脖子选股 Agent",
+    description: "基于 Serenity 供应链瓶颈框架分析板块"
   }
 ];
 
@@ -33,6 +39,12 @@ export const AGENT_QUICK_PROMPTS = {
     "我的自选行业集中吗？",
     "结合自选基金给配置建议",
     "自选里最该关注哪只？"
+  ],
+  chokepoint: [
+    "分析军工板块的卡脖子环节",
+    "AI 算力链最紧缺的环节",
+    "半导体设备有哪些瓶颈",
+    "用六步法分析新能源车"
   ]
 };
 
@@ -53,6 +65,17 @@ export function nowClock() {
 
 /** 新会话的欢迎语 */
 export function createWelcomeMessage(agent = "general", summary = null) {
+  if (agent === "chokepoint") {
+    return {
+      id: `welcome-${Date.now()}`,
+      role: "assistant",
+      welcome: true,
+      content:
+        "我是卡脖子选股 Agent，基于 Serenity 供应链瓶颈框架（MIT）。\n\n给我一个板块或产业链，我会按六步法拆解：\n· 板块周期：需求爆发 / 技术跃迁 / 供给受限\n· 供应链溯源：找出最容易被卡的环节\n· 候选标的：技术壁垒、估值、资金、机构关注\n· 真伪筛选：排除蹭热点、低壁垒、高估值、ST\n· 多空信号与风险清单\n\n这是产业链研究框架，不预测大盘，不构成投资建议。数据缺失时我会明确标注。",
+      time: nowClock()
+    };
+  }
+
   if (agent === "watchlist") {
     const stocks = Number(summary?.stocks) || 0;
     const funds = Number(summary?.funds) || 0;

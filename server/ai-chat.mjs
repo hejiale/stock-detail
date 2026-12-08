@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHOKEPOINT_PROMPT } from "./skills/chokepoint.mjs";
+import { buildFinanceMethodsPrompt } from "./skills/finance-methods.mjs";
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH =
@@ -314,6 +315,12 @@ async function generateReply(messages, page, agent, watchlist) {
         ? WATCHLIST_PROMPT
         : GENERAL_PROMPT;
   const promptParts = [agentPrompt, `当前页面：${page || "未指定"}`];
+  if (agent === AGENT_GENERAL) {
+    const methodPrompt = buildFinanceMethodsPrompt(
+      messages[messages.length - 1]?.content
+    );
+    if (methodPrompt) promptParts.push(methodPrompt);
+  }
   if (agent === AGENT_WATCHLIST) {
     promptParts.push(formatWatchlist(watchlist));
   } else if (agent === AGENT_GENERAL && watchlist) {

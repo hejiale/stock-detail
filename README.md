@@ -44,6 +44,22 @@ node serve.mjs    # 自动服务 dist/，http://127.0.0.1:8787
 - 自选代码和行情快照会随问题发送给模型；不经过 OpenCode，后端直连模型接口。
 - AI 回复为前端打字机效果；欢迎语和错误提示直接显示。
 
+### 内置分析方法（通用 Agent）
+
+改编自 [himself65/finance-skills](https://github.com/himself65/finance-skills)（MIT），只取方法论，不执行上游 Python 脚本：
+
+| 方法 | 上游 skill | 命中示例 |
+| --- | --- | --- |
+| 估值三角验证（DCF + 相对 + SOTP，含 WACC×g 敏感性与三情景） | company-valuation | 「这票贵不贵」「帮我估个值」「目标价多少」 |
+| 趋势与买点（SEPA 四阶段 + 8 条趋势模板 + VCP + 仓位框架） | sepa-strategy | 「现在是不是买点」「趋势怎么样」「该减仓吗」 |
+| 流动性体检（成交额 / 换手 / 价差 / Amihud） | stock-liquidity | 「这票进得去出得来吗」 |
+| 相关性与集中度 | stock-correlation | 「自选是不是太集中」 |
+| ETF 折溢价（IOPV / 跨境溢价） | etf-premium | 「ETF 溢价能买吗」 |
+
+- 实现：`server/skills/finance-methods.mjs`，按用户这轮问题正则命中，最多注入 2 套方法，总长度截断 3200 字符。
+- 不新增标签页；数据仍来自当前页面、本地自选和用户提供的信息，缺失时明确标注。
+- 来源、采用与排除清单见 `skills/himself65-finance-skills/README.md`。
+
 ### 配置
 
 本地配置文件（已在 `.gitignore` 中忽略）：
@@ -81,7 +97,7 @@ AI_CHAT_CONFIG
 
 | 项目 | Stars | 定位 |
 | --- | ---: | --- |
-| [himself65/finance-skills](https://github.com/himself65/finance-skills) | 3.7k | 金融分析 Skill 合集，偏通用金融 / 全球市场 |
+| [himself65/finance-skills](https://github.com/himself65/finance-skills) | 3.7k | 金融分析 Skill 合集，偏通用金融 / 全球市场（**本项目已接入方法论**：估值 / SEPA / 流动性 / 相关性 / ETF 溢价） |
 | [BitSoulTech/BitSoulStockSkill](https://github.com/BitSoulTech/BitSoulStockSkill) | 585 | A 股全能 Skill：免费历史数据、100+ 因子、回测、选股与买卖判断 |
 | [fadewalk/serenity-stock-choke](https://github.com/fadewalk/serenity-stock-choke) | 537 | A股 / 港股 / 美股“卡脖子”供应链选股 Skill（**本项目已接入**） |
 | [lzwme/finance-quant-skills](https://github.com/lzwme/finance-quant-skills) | 519 | A 股量化交易 Agent Skills 集合（数据、回测、策略文档） |

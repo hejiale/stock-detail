@@ -175,9 +175,6 @@ const MENU_GROUPS = [
     color: "#4c9dff",
     icon: <BarChartOutlined />,
     children: [
-      { key: "screener", label: "选股 / 选基", color: "#4c9dff" },
-      { key: "compare", label: "对比工具", color: "#4c9dff" },
-      { key: "tools", label: "计算工具", color: "#f5b83d" },
       { key: "sentiment", label: "市场情绪", color: "#fb923c" },
       { key: "macro", label: "宏观面板", color: "#a78bfa" },
       { key: "news", label: "新闻日历", color: "#22c77e" }
@@ -309,7 +306,12 @@ export default function App() {
   useEffect(() => {
     const onHash = () => {
       const key = String(window.location.hash || "").replace(/^#\/?/, "");
-      if (isKeyValid(key)) setPageKey(key);
+      if (isKeyValid(key)) {
+        setPageKey(key);
+      } else {
+        setPageKey("home");
+        window.location.hash = "home";
+      }
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);

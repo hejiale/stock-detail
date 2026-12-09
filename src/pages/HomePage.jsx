@@ -2,15 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Empty, Skeleton, Tag } from "antd";
 import {
   ArrowRightOutlined,
-  BarChartOutlined,
   CalendarOutlined,
-  FundOutlined,
   GlobalOutlined,
   LineChartOutlined,
   ReloadOutlined,
   RiseOutlined,
   StarOutlined,
-  SwapOutlined,
   ThunderboltOutlined
 } from "@ant-design/icons";
 import { useAppNav } from "../lib/AppContext";
@@ -188,9 +185,6 @@ export default function HomePage() {
 
       <div className="dash-shortcuts">
         {[
-          { key: "screener", label: "筛选器", icon: <BarChartOutlined /> },
-          { key: "compare", label: "对比", icon: <SwapOutlined /> },
-          { key: "tools", label: "计算工具", icon: <FundOutlined /> },
           { key: "sentiment", label: "市场情绪", icon: <RiseOutlined /> },
           { key: "macro", label: "宏观面板", icon: <GlobalOutlined /> },
           { key: "news", label: "新闻日历", icon: <CalendarOutlined /> }

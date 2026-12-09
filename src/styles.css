@@ -392,6 +392,31 @@ body {
   animation: page-in 0.24s ease;
 }
 
+.dashboard-page:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  margin: 0;
+  padding: 20px 22px 34px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.dashboard-page:fullscreen::backdrop {
+  background: var(--bg);
+}
+
+.dashboard-page.is-fallback-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  max-width: none;
+  margin: 0;
+  padding: 20px 22px 34px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
 @keyframes page-in {
   from {
     opacity: 0;

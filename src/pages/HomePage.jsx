@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, Empty, Skeleton, Tag } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { App, Button, Empty, Skeleton, Tag } from "antd";
 import {
   ArrowRightOutlined,
   CalendarOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
   GlobalOutlined,
   LineChartOutlined,
   ReloadOutlined,
@@ -42,7 +44,12 @@ function changeText(value) {
 }
 
 export default function HomePage() {
+  const { message } = App.useApp();
   const { navigate, openStock, openFund, refreshKey } = useAppNav();
+  const pageRef = useRef(null);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [fallbackFullscreen, setFallbackFullscreen] = useState(false);
+  const isFullscreen = nativeFullscreen || fallbackFullscreen;
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   const [data, setData] = useState({
@@ -158,13 +165,73 @@ export default function HomePage() {
     ].filter(Boolean);
   }, [data.metals, data.oil, data.crypto]);
 
+  useEffect(() => {
+    const sync = () => {
+      const active = document.fullscreenElement || document.webkitFullscreenElement;
+      setNativeFullscreen(active === pageRef.current);
+    };
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("webkitfullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("webkitfullscreenchange", sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!fallbackFullscreen) return undefined;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event) => {
+      if (event.key === "Escape") setFallbackFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [fallbackFullscreen]);
+
+  const toggleFullscreen = async () => {
+    const el = pageRef.current;
+    if (!el) return;
+    if (fallbackFullscreen) {
+      setFallbackFullscreen(false);
+      return;
+    }
+    if (nativeFullscreen) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      try {
+        if (exit) await exit.call(document);
+      } catch {
+        /* ignore */
+      }
+      setNativeFullscreen(false);
+      return;
+    }
+    const request = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!request) {
+      setFallbackFullscreen(true);
+      return;
+    }
+    try {
+      await request.call(el);
+    } catch {
+      setFallbackFullscreen(true);
+      message.info("当前浏览器限制原生全屏，已切换为页面内全屏");
+    }
+  };
+
   const refresh = () => {
     clearExtraCache();
     setVersion((value) => value + 1);
   };
 
   return (
-    <div className="page-wrap">
+    <div
+      ref={pageRef}
+      className={`page-wrap dashboard-page${fallbackFullscreen ? " is-fallback-fullscreen" : ""}`}
+    >
       <div className="page-head">
         <div className="page-head-main">
           <h1 className="page-title">
@@ -177,6 +244,12 @@ export default function HomePage() {
           </div>
         </div>
         <div className="page-head-actions">
+          <Button
+            icon={isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+            onClick={toggleFullscreen}
+          >
+            {isFullscreen ? "退出全屏" : "全屏"}
+          </Button>
           <Button icon={<ReloadOutlined />} onClick={refresh} loading={loading}>
             刷新
           </Button>

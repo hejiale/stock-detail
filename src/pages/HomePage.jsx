@@ -15,22 +15,13 @@ import {
   formatPct,
   formatPrice,
   isNum,
+  loadFocusFunds,
   loadIntradayCached,
   marketApi,
   toneOf
 } from "../lib/market";
-import { loadWatchlistContext } from "../lib/watchlistContext";
 import { LineChart } from "../components/Charts";
 import MultiLineChart from "../components/MultiLineChart";
-
-function marketIdFromLabel(label) {
-  const text = String(label || "");
-  if (text.includes("美")) return "us";
-  if (text.includes("港")) return "hk";
-  if (text.includes("日")) return "jp";
-  if (text.includes("韩")) return "kr";
-  return "cn";
-}
 
 function changeText(value) {
   if (!isNum(value)) return "--";
@@ -54,7 +45,7 @@ const INDEX_COLORS = [
 
 export default function HomePage() {
   const { message } = App.useApp();
-  const { navigate, openStock, openFund, refreshKey } = useAppNav();
+  const { navigate, openFund, refreshKey } = useAppNav();
   const pageRef = useRef(null);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [fallbackFullscreen, setFallbackFullscreen] = useState(false);
@@ -70,7 +61,7 @@ export default function HomePage() {
     hkIndices: [],
     overview: null,
     limits: null,
-    watch: null
+    funds: []
   });
 
   useEffect(() => {
@@ -83,7 +74,7 @@ export default function HomePage() {
         marketApi().loadHkIndices(),
         marketApi().loadMarketOverview("cn"),
         marketApi().loadCnLimitUpDown(),
-        loadWatchlistContext()
+        loadFocusFunds()
       ]);
       if (!alive) return;
       const pick = (index, fallback) =>
@@ -94,7 +85,7 @@ export default function HomePage() {
         hkIndices: pick(2, []),
         overview: pick(3, null),
         limits: pick(4, null),
-        watch: pick(5, null)
+        funds: pick(5, [])
       });
       setLoading(false);
     };
@@ -211,19 +202,12 @@ export default function HomePage() {
     };
   }, [indexGroup, version, refreshKey, data.cnIndices, data.usIndices, data.hkIndices]);
 
-  const watchStocks = useMemo(() => {
-    const rows = data.watch?.stocks || [];
-    return [...rows].sort(
-      (a, b) => Number(b.changePercent || 0) - Number(a.changePercent || 0)
-    );
-  }, [data.watch]);
-
   const watchFunds = useMemo(() => {
-    const rows = data.watch?.funds || [];
+    const rows = data.funds || [];
     return [...rows].sort(
-      (a, b) => Number(b.dayChangePercent || 0) - Number(a.dayChangePercent || 0)
+      (a, b) => Number(b.dayChange || 0) - Number(a.dayChange || 0)
     );
-  }, [data.watch]);
+  }, [data.funds]);
 
   const breadth = data.overview || {};
 
@@ -453,46 +437,20 @@ export default function HomePage() {
               我的自选
             </div>
             <div className="panel-toolbar-actions">
-              <Button size="small" type="text" onClick={() => navigate("watch:stocks")}>
-                个股
-              </Button>
               <Button size="small" type="text" onClick={() => navigate("watch:funds")}>
-                基金
+                全部基金
               </Button>
             </div>
           </div>
           <div className="dash-watch-body">
             {loading ? (
               <Skeleton active paragraph={{ rows: 4 }} />
-            ) : watchStocks.length || watchFunds.length ? (
+            ) : watchFunds.length ? (
               <>
                 <div className="dash-watch-summary">
-                  <span>{data.watch?.counts?.stocks || 0} 只股票</span>
-                  <span>{data.watch?.counts?.funds || 0} 只基金</span>
+                  <span>{watchFunds.length} 只基金</span>
                 </div>
                 <div className="dash-watch-list">
-                  {watchStocks.length ? (
-                    <div className="dash-watch-group-label">股票 · {watchStocks.length}</div>
-                  ) : null}
-                  {watchStocks.map((row) => (
-                    <button
-                      key={`stock-${row.code}`}
-                      type="button"
-                      className="dash-watch-row"
-                      onClick={() => openStock({ ...row, market: null }, marketIdFromLabel(row.market))}
-                    >
-                      <span className="dash-watch-name">
-                        {row.name}
-                        <em>{row.code}</em>
-                      </span>
-                      <span className={toneOf(row.changePercent)}>
-                        {changeText(row.changePercent)}
-                      </span>
-                    </button>
-                  ))}
-                  {watchFunds.length ? (
-                    <div className="dash-watch-group-label">基金 · {watchFunds.length}</div>
-                  ) : null}
                   {watchFunds.map((row) => (
                     <button
                       key={`fund-${row.code}`}
@@ -502,10 +460,10 @@ export default function HomePage() {
                     >
                       <span className="dash-watch-name">
                         {row.name}
-                        <em>{row.code} · 基金</em>
+                        <em>{row.code}</em>
                       </span>
-                      <span className={toneOf(row.dayChangePercent)}>
-                        {changeText(row.dayChangePercent)}
+                      <span className={toneOf(row.dayChange)}>
+                        {changeText(row.dayChange)}
                       </span>
                     </button>
                   ))}
@@ -514,10 +472,10 @@ export default function HomePage() {
             ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="还没有自选"
+                description="还没有自选基金"
               >
-                <Button type="primary" onClick={() => navigate("market:cn")}>
-                  去行情页添加
+                <Button type="primary" onClick={() => navigate("watch:funds")}>
+                  去添加基金
                 </Button>
               </Empty>
             )}

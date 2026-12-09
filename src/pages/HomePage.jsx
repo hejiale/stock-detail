@@ -105,16 +105,16 @@ export default function HomePage() {
 
   const watchStocks = useMemo(() => {
     const rows = data.watch?.stocks || [];
-    return [...rows]
-      .sort((a, b) => Number(b.changePercent || 0) - Number(a.changePercent || 0))
-      .slice(0, 6);
+    return [...rows].sort(
+      (a, b) => Number(b.changePercent || 0) - Number(a.changePercent || 0)
+    );
   }, [data.watch]);
 
   const watchFunds = useMemo(() => {
     const rows = data.watch?.funds || [];
-    return [...rows]
-      .sort((a, b) => Number(b.dayChangePercent || 0) - Number(a.dayChangePercent || 0))
-      .slice(0, 4);
+    return [...rows].sort(
+      (a, b) => Number(b.dayChangePercent || 0) - Number(a.dayChangePercent || 0)
+    );
   }, [data.watch]);
 
   const breadth = data.overview || {};
@@ -261,7 +261,10 @@ export default function HomePage() {
             </div>
             <div className="panel-toolbar-actions">
               <Button size="small" type="text" onClick={() => navigate("watch:stocks")}>
-                全部
+                个股
+              </Button>
+              <Button size="small" type="text" onClick={() => navigate("watch:funds")}>
+                基金
               </Button>
             </div>
           </div>
@@ -275,6 +278,9 @@ export default function HomePage() {
                   <span>{data.watch?.counts?.funds || 0} 只基金</span>
                 </div>
                 <div className="dash-watch-list">
+                  {watchStocks.length ? (
+                    <div className="dash-watch-group-label">股票 · {watchStocks.length}</div>
+                  ) : null}
                   {watchStocks.map((row) => (
                     <button
                       key={`stock-${row.code}`}
@@ -291,6 +297,9 @@ export default function HomePage() {
                       </span>
                     </button>
                   ))}
+                  {watchFunds.length ? (
+                    <div className="dash-watch-group-label">基金 · {watchFunds.length}</div>
+                  ) : null}
                   {watchFunds.map((row) => (
                     <button
                       key={`fund-${row.code}`}

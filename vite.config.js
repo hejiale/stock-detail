@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { handleFundHoldingsRequest } from "./server/fund-holdings.mjs";
 import { handleMarketProxyRequest } from "./server/market-proxy.mjs";
 import { handleAiChatRequest, handleAiModelRequest } from "./server/ai-chat.mjs";
+import { handleExtraRequest } from "./server/extra-data.mjs";
 
 /** 本地开发 / 预览时代理基金持仓、行情与 AI 接口，绕开防盗链 / 系统代理 / CORS 限制 */
 function localApiProxy() {
@@ -20,6 +21,10 @@ function localApiProxy() {
     }
     if (url.pathname === "/api/market-proxy") {
       await handleMarketProxyRequest(url, res);
+      return;
+    }
+    if (url.pathname === "/api/extra") {
+      await handleExtraRequest(url, res);
       return;
     }
     if (url.pathname === "/api/ai/chat") {

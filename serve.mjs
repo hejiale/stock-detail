@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { handleFundHoldingsRequest } from "./server/fund-holdings.mjs";
 import { handleMarketProxyRequest } from "./server/market-proxy.mjs";
 import { handleAiChatRequest, handleAiModelRequest } from "./server/ai-chat.mjs";
+import { handleExtraRequest } from "./server/extra-data.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8787;
@@ -83,6 +84,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (url.pathname === "/api/extra") {
+      await handleExtraRequest(url, res);
+      return;
+    }
     if (url.pathname === "/api/ai/chat") {
       await handleAiChatRequest(req, res);
       return;

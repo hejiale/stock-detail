@@ -198,6 +198,110 @@ async function generateReply(systemPrompt, messages) {
   return reply;
 }
 
+function startSse(res) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no"
+  });
+}
+
+function sendSse(res, event, data) {
+  try {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch {
+    /* 客户端已断开 */
+  }
+}
+
+/** 流式调用模型，逐段把 delta 交给调用方 */
+async function generateReplyStream(systemPrompt, messages, onDelta) {
+  const response = await fetch(chatEndpoint(), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "text/event-stream",
+      authorization: `Bearer ${API_KEY}`
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      messages: [
+        { role: "system", content: systemPrompt },
+        ...messages
+      ],
+      temperature: 0.7,
+      max_tokens: MAX_TOKENS,
+      stream: true
+    }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    const error = new Error(
+      text.replace(/\s+/g, " ").trim().slice(0, 200) ||
+        `模型返回 ${response.status}`
+    );
+    error.status = response.status;
+    throw error;
+  }
+
+  const contentType = String(response.headers.get("content-type") || "");
+  if (!contentType.includes("text/event-stream")) {
+    const text = await response.text();
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+    const reply = extractContent(data?.choices?.[0]?.message?.content).trim();
+    if (!reply) throw new Error("模型没有返回正文内容");
+    onDelta(reply);
+    return reply;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let full = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let split = buffer.indexOf("\n\n");
+    while (split >= 0) {
+      const eventBlock = buffer.slice(0, split);
+      buffer = buffer.slice(split + 2);
+      for (const line of eventBlock.split(/\r?\n/)) {
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        let data = null;
+        try {
+          data = JSON.parse(payload);
+        } catch {
+          continue;
+        }
+        const delta = data?.choices?.[0]?.delta?.content;
+        const text = extractContent(delta);
+        if (text) {
+          full += text;
+          onDelta(text);
+        }
+      }
+      split = buffer.indexOf("\n\n");
+    }
+  }
+
+  if (!full.trim()) {
+    throw new Error("模型没有返回正文内容，请稍后重试");
+  }
+  return full;
+}
+
 function normalizeMessages(input) {
   if (!Array.isArray(input)) return null;
   const list = [];
@@ -420,6 +524,27 @@ export async function handleAiChatRequest(req, res, bodyOverride) {
     });
 
     // 3) 调模型
+    if (body?.stream === true) {
+      startSse(res);
+      sendSse(res, "meta", {
+        model: MODEL_INFO,
+        agent: agentId || DEFAULT_AGENT_ID,
+        agentLabel: agentLabel(agentId),
+        marketData: dataContext.marketData
+      });
+      try {
+        await generateReplyStream(systemPrompt, messages, (text) => {
+          sendSse(res, "delta", { text });
+        });
+        sendSse(res, "done", {});
+      } catch (error) {
+        sendSse(res, "error", { error: safeErrorMessage(error) });
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
     const reply = await generateReply(systemPrompt, messages);
     sendJson(res, 200, {
       reply,

@@ -9,6 +9,8 @@ import {
 } from "antd";
 import {
   BankOutlined,
+  BarChartOutlined,
+  DashboardOutlined,
   DollarOutlined,
   FireOutlined,
   FundOutlined,
@@ -30,6 +32,13 @@ import BondsPage from "./pages/BondsPage";
 import CommodityPage from "./pages/CommodityPage";
 import FedPage from "./pages/FedPage";
 import CryptoPage from "./pages/CryptoPage";
+import HomePage from "./pages/HomePage";
+import ScreenerPage from "./pages/ScreenerPage";
+import ComparePage from "./pages/ComparePage";
+import ToolsPage from "./pages/ToolsPage";
+import SentimentPage from "./pages/SentimentPage";
+import MacroPage from "./pages/MacroPage";
+import NewsPage from "./pages/NewsPage";
 
 import StockDetailDrawer from "./components/StockDetailDrawer";
 import FundDetailModal from "./components/FundDetailModal";
@@ -77,6 +86,12 @@ function dot(color) {
 }
 
 const MENU_GROUPS = [
+  {
+    key: "home",
+    label: "今日驾驶舱",
+    color: "#4c9dff",
+    icon: <DashboardOutlined />
+  },
   {
     key: "grp:watch",
     label: "自选",
@@ -153,6 +168,20 @@ const MENU_GROUPS = [
     label: "虚拟币",
     color: "#f59e0b",
     icon: <ThunderboltOutlined />
+  },
+  {
+    key: "grp:research",
+    label: "研究工具",
+    color: "#4c9dff",
+    icon: <BarChartOutlined />,
+    children: [
+      { key: "screener", label: "选股 / 选基", color: "#4c9dff" },
+      { key: "compare", label: "对比工具", color: "#4c9dff" },
+      { key: "tools", label: "计算工具", color: "#f5b83d" },
+      { key: "sentiment", label: "市场情绪", color: "#fb923c" },
+      { key: "macro", label: "宏观面板", color: "#a78bfa" },
+      { key: "news", label: "新闻日历", color: "#22c77e" }
+    ]
   }
 ];
 
@@ -211,7 +240,7 @@ function isKeyValid(key) {
 
 function initialPageKey() {
   const hash = String(window.location.hash || "").replace(/^#\/?/, "");
-  return isKeyValid(hash) ? hash : "market:cn";
+  return isKeyValid(hash) ? hash : "home";
 }
 
 function SidebarBody({
@@ -394,6 +423,13 @@ export default function App() {
   };
 
   const pageNode = useMemo(() => {
+    if (pageKey === "home") return <HomePage />;
+    if (pageKey === "screener") return <ScreenerPage />;
+    if (pageKey === "compare") return <ComparePage />;
+    if (pageKey === "tools") return <ToolsPage />;
+    if (pageKey === "sentiment") return <SentimentPage />;
+    if (pageKey === "macro") return <MacroPage />;
+    if (pageKey === "news") return <NewsPage />;
     if (pageKey === "watch:stocks") return <WatchStocksPage />;
     if (pageKey === "watch:funds") return <FocusFundsPage />;
     if (pageKey.startsWith("market:")) {

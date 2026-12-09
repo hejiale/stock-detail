@@ -270,6 +270,62 @@ export async function fetchRank(marketId, kind = "gainers", limit = 20, page = 1
   };
 }
 
+const DETAIL_CHUNK_SIZE = 80;
+
+/**
+ * Fallback list sources (Sina / Tencent) only carry basic quotes.
+ * The screener fills PE, PB, turnover, volume ratio and market cap
+ * through Eastmoney ulist in batches.
+ */
+export async function enrichStockRows(rows = []) {
+  const list = Array.isArray(rows) ? rows : [];
+  const needsDetail = list.some(
+    (row) =>
+      row?.code &&
+      (row.pe == null ||
+        row.pb == null ||
+        row.turnoverRate == null ||
+        row.volumeRatio == null ||
+        row.marketCap == null ||
+        row.ytdChange == null ||
+        row.mainNetInflow == null)
+  );
+  if (!needsDetail) return list;
+
+  const api = marketApi();
+  if (typeof api.loadQuoteDetails !== "function") return list;
+
+  const chunks = [];
+  for (let index = 0; index < list.length; index += DETAIL_CHUNK_SIZE) {
+    chunks.push(list.slice(index, index + DETAIL_CHUNK_SIZE));
+  }
+  const results = await Promise.allSettled(
+    chunks.map((chunk) =>
+      api.loadQuoteDetails(
+        chunk
+          .filter((row) => row?.code)
+          .map((row) => ({ code: row.code, market: row.market }))
+      )
+    )
+  );
+  const detailMap = {};
+  results.forEach((result) => {
+    if (result.status === "fulfilled" && result.value) {
+      Object.assign(detailMap, result.value);
+    }
+  });
+  if (!Object.keys(detailMap).length) return list;
+
+  return list.map((row) => {
+    const detail = detailMap[String(row?.code || "").toUpperCase()];
+    if (!detail) return row;
+    const patch = Object.fromEntries(
+      Object.entries(detail).filter(([, value]) => value != null)
+    );
+    return { ...row, ...patch };
+  });
+}
+
 export async function fetchMarketOverview(marketId = "cn") {
   const api = marketApi();
   if (typeof api.loadMarketOverview !== "function") {

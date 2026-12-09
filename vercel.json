@@ -11,6 +11,9 @@
     },
     "api/fund-holdings.js": {
       "maxDuration": 30
+    },
+    "api/extra.js": {
+      "maxDuration": 30
     }
   }
 }

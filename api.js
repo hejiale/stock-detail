@@ -1078,7 +1078,7 @@
     if (!list.length) return {};
 
     const fields =
-      "f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23";
+      "f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23,f25,f62";
     const secids = Array.from(new Set(list.map(toEastSecId))).join(",");
 
     try {
@@ -1104,7 +1104,9 @@
           preClose: eastNum(item.f18),
           marketCap: eastNum(item.f20),
           floatCap: eastNum(item.f21),
-          pb: eastNum(item.f23)
+          pb: eastNum(item.f23),
+          ytdChange: eastNum(item.f25),
+          mainNetInflow: eastNum(item.f62)
         };
       });
       if (Object.keys(map).length) return map;

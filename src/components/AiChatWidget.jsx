@@ -437,6 +437,7 @@ export default function AiChatWidget({
     const controller = new AbortController();
     requestRef.current = controller;
     let timer = null;
+    let assistantId = null;
 
     try {
       let watchlist = null;
@@ -457,11 +458,15 @@ export default function AiChatWidget({
       timer = setTimeout(() => controller.abort(), 100000);
       const response = await fetch("/api/ai/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json"
+        },
         body: JSON.stringify({
           messages: history,
           page: pageTitle || "",
           watchlist,
+          stream: true,
           stock: activeStock
             ? {
                 code: activeStock.code || "",
@@ -479,8 +484,9 @@ export default function AiChatWidget({
         }),
         signal: controller.signal
       });
-      const data = await response.json().catch(() => null);
+
       if (!response.ok) {
+        const data = await response.json().catch(() => null);
         if (response.status === 404) {
           throw new Error(
             "AI 接口未部署（404），请确认 Vercel 已部署 api/ai/chat"
@@ -488,23 +494,113 @@ export default function AiChatWidget({
         }
         throw new Error(data?.error || `AI 服务返回 ${response.status}`);
       }
-      const reply = String(data?.reply || "").trim();
-      if (!reply) throw new Error("AI 服务返回内容为空");
-      if (requestRef.current !== controller) return;
 
-      if (data?.model?.name) setModelLabel(String(data.model.name));
+      const contentType = String(response.headers.get("content-type") || "");
+      if (!contentType.includes("text/event-stream")) {
+        const data = await response.json().catch(() => null);
+        const reply = String(data?.reply || "").trim();
+        if (!reply) throw new Error("AI 服务返回内容为空");
+        if (requestRef.current !== controller) return;
+
+        if (data?.model?.name) setModelLabel(String(data.model.name));
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId(),
+            role: "assistant",
+            content: reply,
+            time: nowClock(),
+            animate: true,
+            market: data?.marketData || null,
+            agentName: data?.agentLabel || AGENT_LABELS[data?.agent] || AGENT_LABELS.general
+          }
+        ]);
+        return;
+      }
+
+      assistantId = nextId();
       setMessages((prev) => [
         ...prev,
         {
-          id: nextId(),
+          id: assistantId,
           role: "assistant",
-          content: reply,
+          content: "",
           time: nowClock(),
-          animate: true,
-          market: data?.marketData || null,
-          agentName: data?.agentLabel || AGENT_LABELS[data?.agent] || AGENT_LABELS.general
+          animate: false,
+          streaming: true,
+          agentName: AGENT_LABELS.general
         }
       ]);
+
+      const updateAssistant = (patch) => {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === assistantId ? { ...item, ...patch } : item
+          )
+        );
+      };
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let full = "";
+      let streamError = "";
+
+      const handleEvent = (event, payload) => {
+        if (event === "meta") {
+          if (payload?.model?.name) setModelLabel(String(payload.model.name));
+          updateAssistant({
+            market: payload?.marketData || null,
+            agentName:
+              payload?.agentLabel ||
+              AGENT_LABELS[payload?.agent] ||
+              AGENT_LABELS.general
+          });
+          return;
+        }
+        if (event === "delta") {
+          const text = String(payload?.text || "");
+          if (!text) return;
+          full += text;
+          updateAssistant({ content: full, streaming: true });
+          return;
+        }
+        if (event === "error") {
+          streamError = String(payload?.error || "AI 流式返回失败");
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let split = buffer.indexOf("\n\n");
+        while (split >= 0) {
+          const block = buffer.slice(0, split);
+          buffer = buffer.slice(split + 2);
+          let event = "message";
+          const dataLines = [];
+          block.split(/\r?\n/).forEach((line) => {
+            if (line.startsWith("event:")) event = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          });
+          if (dataLines.length) {
+            let payload = null;
+            try {
+              payload = JSON.parse(dataLines.join("\n"));
+            } catch {
+              payload = null;
+            }
+            handleEvent(event, payload);
+          }
+          split = buffer.indexOf("\n\n");
+        }
+      }
+
+      if (requestRef.current !== controller) return;
+      if (streamError) throw new Error(streamError);
+      if (!full.trim()) throw new Error("AI 服务返回内容为空");
+      updateAssistant({ streaming: false, animate: false });
     } catch (error) {
       if (requestRef.current !== controller) return;
       const raw = String(error?.message || "");
@@ -514,16 +610,32 @@ export default function AiChatWidget({
             /failed to fetch|networkerror|load failed/i.test(raw)
           ? "无法连接本地 AI 服务，请确认 npm run dev 或 node serve.mjs 正在运行"
           : raw || "AI 服务暂时不可用，请稍后重试";
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextId(),
-          role: "assistant",
-          content: `抱歉，${reason}`,
-          time: nowClock(),
-          error: true
-        }
-      ]);
+      if (assistantId) {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === assistantId
+              ? {
+                  ...item,
+                  content: `抱歉，${reason}`,
+                  error: true,
+                  streaming: false,
+                  animate: false
+                }
+              : item
+          )
+        );
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId(),
+            role: "assistant",
+            content: `抱歉，${reason}`,
+            time: nowClock(),
+            error: true
+          }
+        ]);
+      }
     } finally {
       if (timer) clearTimeout(timer);
       if (requestRef.current === controller) {
@@ -531,9 +643,17 @@ export default function AiChatWidget({
         setTyping(false);
         setPhase("idle");
       }
+      if (assistantId) {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === assistantId && item.streaming
+              ? { ...item, streaming: false }
+              : item
+          )
+        );
+      }
     }
   };
-
   const resetChat = () => {
     if (requestRef.current) {
       const controller = requestRef.current;
@@ -711,11 +831,18 @@ export default function AiChatWidget({
                 </div>
                 <div className="ai-bubble">
                   {item.role === "assistant" ? (
-                    <TypewriterBubble
-                      text={item.content}
-                      animate={item.animate === true}
-                      onGrow={scrollToBottom}
-                    />
+                    item.streaming ? (
+                      <>
+                        {item.content}
+                        <span className="ai-caret" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <TypewriterBubble
+                        text={item.content}
+                        animate={item.animate === true}
+                        onGrow={scrollToBottom}
+                      />
+                    )
                   ) : (
                     item.content
                   )}
@@ -735,7 +862,7 @@ export default function AiChatWidget({
             </div>
           ))}
 
-          {typing ? (
+          {typing && !messages.some((item) => item.streaming) ? (
             <div className="ai-msg" data-role="assistant">
               <div className="ai-avatar" aria-hidden="true">
                 AI

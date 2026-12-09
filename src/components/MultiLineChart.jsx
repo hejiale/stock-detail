@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 function setupCanvas(canvas, cssW, cssH) {
   const dpr = window.devicePixelRatio || 1;
@@ -10,15 +10,19 @@ function setupCanvas(canvas, cssW, cssH) {
   return ctx;
 }
 
-/** 多标的归一化走势图，用于股票/基金对比 */
+/** 多标的趋势图；默认归一化到 100，也支持原值模式绘制指数涨跌幅。 */
 export default function MultiLineChart({
   series = [],
   height = 300,
+  normalize = true,
+  baseline = null,
   valueFormatter = (value) => `${Number(value).toFixed(2)}`,
+  axisFormatter = (value) => Number(value).toFixed(1),
   emptyText = "暂无对比数据"
 }) {
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
+  const [hover, setHover] = useState(null);
 
   const aligned = useMemo(() => {
     const dates = new Set();
@@ -47,12 +51,16 @@ export default function MultiLineChart({
       return {
         ...item,
         values: values.map((value) =>
-          Number.isFinite(value) && first ? (value / first) * 100 : null
+          Number.isFinite(value)
+            ? normalize && first
+              ? (value / first) * 100
+              : value
+            : null
         )
       };
     });
     return { labels, rows };
-  }, [series]);
+  }, [series, normalize]);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -98,18 +106,31 @@ export default function MultiLineChart({
         ctx.lineTo(padL + plotW, y);
         ctx.stroke();
         ctx.fillStyle = "rgba(139,155,180,0.75)";
-        ctx.fillText(`${value.toFixed(1)}`, padL - 8, y);
+        ctx.fillText(axisFormatter(value), padL - 8, y);
       }
 
-      // 100 基准线
-      if (min <= 100 && max >= 100) {
-        const y = yAt(100);
+      const baselineValue =
+        baseline != null ? Number(baseline) : normalize ? 100 : null;
+      if (baselineValue != null && min <= baselineValue && max >= baselineValue) {
+        const y = yAt(baselineValue);
         ctx.save();
         ctx.setLineDash([4, 4]);
         ctx.strokeStyle = "rgba(148,163,184,0.35)";
         ctx.beginPath();
         ctx.moveTo(padL, y);
         ctx.lineTo(padL + plotW, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (hover != null && labels[hover] != null) {
+        const hx = xAt(hover);
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = "rgba(232,238,248,0.32)";
+        ctx.beginPath();
+        ctx.moveTo(hx, padT);
+        ctx.lineTo(hx, padT + plotH);
         ctx.stroke();
         ctx.restore();
       }
@@ -156,6 +177,22 @@ export default function MultiLineChart({
         }
       });
 
+      if (hover != null) {
+        rows.forEach((row) => {
+          const value = row.values[hover];
+          if (!Number.isFinite(value)) return;
+          const x = xAt(hover);
+          const y = yAt(value);
+          ctx.beginPath();
+          ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = row.color || "#4c9dff";
+          ctx.fill();
+          ctx.strokeStyle = "#0b121c";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        });
+      }
+
       ctx.fillStyle = "rgba(139,155,180,0.72)";
       ctx.textBaseline = "top";
       ctx.textAlign = "left";
@@ -168,11 +205,57 @@ export default function MultiLineChart({
     const ro = new ResizeObserver(draw);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [aligned, height, valueFormatter]);
+  }, [aligned, height, valueFormatter, axisFormatter, baseline, normalize, hover]);
+
+  const onMouseMove = (event) => {
+    const wrap = wrapRef.current;
+    const labels = aligned.labels;
+    if (!wrap || !labels.length) return;
+    const rect = wrap.getBoundingClientRect();
+    const padL = 46;
+    const padR = 52;
+    const plotW = Math.max(10, rect.width - padL - padR);
+    const x = Math.min(Math.max(event.clientX - rect.left, padL), padL + plotW);
+    const index = Math.round(((x - padL) / plotW) * (labels.length - 1));
+    setHover(Math.min(Math.max(index, 0), labels.length - 1));
+  };
+
+  const hoverLabel = hover != null ? aligned.labels[hover] : null;
+  const hoverRows =
+    hover == null
+      ? []
+      : aligned.rows
+          .map((row) => ({
+            name: row.name,
+            color: row.color,
+            value: row.values[hover]
+          }))
+          .filter((row) => Number.isFinite(row.value));
 
   return (
-    <div className="chart-wrap multi-line-wrap" style={{ height }}>
+    <div
+      ref={wrapRef}
+      className="chart-wrap multi-line-wrap"
+      style={{ height }}
+      onMouseMove={onMouseMove}
+      onMouseLeave={() => setHover(null)}
+    >
       <canvas ref={canvasRef} />
+      {hoverLabel != null ? (
+        <div className="chart-tooltip multi-line-tooltip">
+          <span className="multi-line-tooltip-time">{hoverLabel}</span>
+          {hoverRows.map((row, index) => (
+            <span
+              className="multi-line-tooltip-row"
+              key={`${row.name || "series"}-${index}`}
+            >
+              <i style={{ background: row.color || "#4c9dff" }} />
+              <span>{row.name || "指数"}</span>
+              <b>{valueFormatter(row.value)}</b>
+            </span>
+          ))}
+        </div>
+      ) : null}
       {!aligned.labels.length ? (
         <div className="chart-empty">{emptyText}</div>
       ) : null}

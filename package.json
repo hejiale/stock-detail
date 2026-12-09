@@ -4,6 +4,9 @@
   "version": "2.0.0",
   "type": "module",
   "description": "西方财富 · React + Ant Design 行情工作台",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "vite",
     "start": "vite",

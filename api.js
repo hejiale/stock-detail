@@ -123,7 +123,7 @@
   function proxyIsAvailable() {
     if (proxyAvailability) return proxyAvailability;
     proxyAvailability = nativeFetch(MARKET_PROXY_PATH + "?ping=1", {
-      signal: abortTimeout(1500)
+      signal: abortTimeout(4000)
     })
       .then((resp) => {
         if (!resp.ok) return false;
@@ -151,7 +151,7 @@
       return nativeFetch(input, init);
     }
     // 本地代理取不到数据时再直连一次，避免代理本身成为单点故障
-    if (resp.status === 502 || resp.status === 504) {
+    if (!resp.ok) {
       try {
         if (resp.body) await resp.body.cancel();
       } catch (_) {
